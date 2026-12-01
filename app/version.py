@@ -33,7 +33,7 @@ def validate_db_schema_version(db) -> dict:
         result = db.execute(text("PRAGMA user_version;")).fetchone()
         current_user_version = result[0] if result else 0
         return {
-            "valid": True, # Em SQLite sem migração pendente
+            "valid": current_user_version == DB_SCHEMA_VERSION,
             "db_schema_version": current_user_version,
             "expected_schema_version": DB_SCHEMA_VERSION
         }

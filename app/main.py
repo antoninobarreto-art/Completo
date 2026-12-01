@@ -7,7 +7,7 @@ from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from app.database import engine, Base, get_db
-from app.seed import init_db, seed_data
+# seed_data é importado sob demanda apenas em desenvolvimento ou execução manual
 from app.security.auth import decode_access_token
 
 from app.routes.auth_routes import router as auth_router
@@ -28,9 +28,22 @@ async def lifespan(app: FastAPI):
     logger.info(f"Iniciando {SYSTEM_NAME} - Versão: v{VERSION}")
     db_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), "rioaiki.db")
     if not os.path.exists(db_file):
-        logger.info("Database rioaiki.db not found. Initializing and seeding...")
-        init_db()
-        seed_data()
+        env = os.getenv("ENVIRONMENT", "production").strip().lower()
+        allow_auto_seed = os.getenv("ALLOW_AUTO_SEED", "false").strip().lower() in ("1", "true", "yes")
+        is_dev_seed_allowed = env in ("development", "dev", "local") or allow_auto_seed
+        if is_dev_seed_allowed:
+            logger.warning("Database rioaiki.db not found in development mode. Initializing and seeding...")
+            from app.seed import init_db, seed_data
+            init_db()
+            seed_data()
+        else:
+            logger.warning(
+                "Database rioaiki.db not found. Auto-seed com senhas padrão desabilitado fora de "
+                "desenvolvimento (ENVIRONMENT=%s). Criando apenas tabelas vazias; execute "
+                "'python -m app.seed' manualmente se desejar popular dados iniciais.",
+                env,
+            )
+            Base.metadata.create_all(bind=engine)
     else:
         logger.info("Database rioaiki.db found. Ensuring tables...")
         Base.metadata.create_all(bind=engine)
@@ -43,12 +56,17 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Anti-"Failed to fetch" Guard: CORS Middleware configuration
+# CORS Middleware configuration (origens explícitas)
+ALLOWED_ORIGINS = [
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "https://dojocho.com.br",
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -67,7 +85,7 @@ app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 # Rotas públicas: apenas estas NÃO exigem autenticação (negar por padrão)
 PUBLIC_PATHS = ["/login", "/logout", "/favicon.ico", "/reset-password", "/api/version"]
-PUBLIC_PREFIXES = ("/static", "/api/forgot-password", "/api/reset-password", "/api/import/faixa-preta", "/api/version")
+PUBLIC_PREFIXES = ("/static", "/api/forgot-password", "/api/reset-password", "/api/version")
 
 # Middleware Global de Autenticação
 @app.middleware("http")
@@ -116,32 +134,6 @@ async def get_system_version(db: Session = Depends(get_db)):
     info = get_version_info()
     info["db_status"] = validate_db_schema_version(db)
     return JSONResponse(content=info, status_code=200)
-
-@app.post("/api/import/faixa-preta")
-@app.get("/api/import/faixa-preta")
-async def import_faixa_preta_endpoint():
-    """
-    Harness API Endpoint for Faixa Preta import.
-    Guaranteed non-blocking, exception-handled response to avoid 'Failed to fetch' browser errors.
-    """
-    try:
-        # Import harness runner from FinanceiroAntigravity workspace
-        import sys
-        sys.path.insert(0, "C:/DOJOCHO/FinanceiroAntigravity")
-        from import_faixa_preta_harness import run_import_harness
-        
-        md_file = "C:/DOJOCHO/FinanceiroAntigravity/alunos_faixa_preta.md"
-        res = run_import_harness(md_file)
-        return JSONResponse(content=res, status_code=200)
-    except Exception as e:
-        return JSONResponse(
-            content={
-                "success": False,
-                "error": str(e),
-                "message": f"Erro no endpoint de importação: {str(e)}"
-            },
-            status_code=500
-        )
 
 if __name__ == "__main__":
     import uvicorn

@@ -75,6 +75,7 @@ def login_submit(
         "email": user.email,
         "name": user.name,
         "role": user.role,
+        "dojo_id": user.dojo_id,
         "belt_rank": user.belt_rank,
         "photo_url": user.photo_url
     })

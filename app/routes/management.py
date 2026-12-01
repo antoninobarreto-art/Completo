@@ -38,11 +38,13 @@ def can_manage_student(current_user_dict: dict, target_user: User, db: Session) 
 
     if role == "SENSEI":
         sensei_db = db.query(User).filter(User.id == current_id).first()
-        # Sensei edita alunos sob sua supervisão ou do seu dojo
+        # Sensei edita/visualiza alunos sob sua supervisão ou do seu dojo
         if target_user.role == "STUDENT":
             if target_user.supervisor_sensei_id == current_id:
                 return True
             if sensei_db and target_user.dojo_id and target_user.dojo_id == sensei_db.dojo_id:
+                return True
+            if target_user.dojo and target_user.dojo.responsible_sensei_id == current_id:
                 return True
     return False
 
@@ -421,21 +423,41 @@ async def update_user(
     if not can_manage_student(current_user, target_user, db):
         return JSONResponse({"error": "Acesso negado. Você não possui autorização para editar este cadastro."}, status_code=403)
 
-    parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else target_user.dojo_id
-    parsed_supervisor_id = int(supervisor_sensei_id) if supervisor_sensei_id and str(supervisor_sensei_id).isdigit() else target_user.supervisor_sensei_id
-    if parsed_dojo_id and not parsed_supervisor_id:
-        target_dojo = db.query(Dojo).filter(Dojo.id == parsed_dojo_id).first()
-        if target_dojo and target_dojo.responsible_sensei_id:
-            parsed_supervisor_id = target_dojo.responsible_sensei_id
-    parsed_attendances = int(total_attendances) if total_attendances and str(total_attendances).isdigit() else target_user.total_attendances
-    parsed_ready = str(ready_for_exam).lower() == "true"
-    parsed_active = str(is_active).lower() == "true"
+    ALLOWED_ROLES = {"ADMIN", "SENSEI", "STUDENT"}
+    current_role = current_user.get("role")
+
     parsed_blood_transfusion = str(blood_transfusion_approved).lower() in ["true", "on", "1"]
     parsed_lgpd = str(lgpd_consent).lower() in ["true", "on", "1"]
 
-    # Sensei não-admin não pode alterar o role de outros ou de si mesmo para ADMIN
-    if current_user.get("role") == "SENSEI" and role == "ADMIN":
+    if current_role not in ("ADMIN", "SENSEI"):
+        # STUDENT (ou qualquer perfil não privilegiado) não pode alterar campos administrativos/graduação/presenças
         role = target_user.role
+        belt_rank = target_user.belt_rank
+        parsed_dojo_id = target_user.dojo_id
+        parsed_supervisor_id = target_user.supervisor_sensei_id
+        parsed_attendances = target_user.total_attendances
+        parsed_active = target_user.is_active
+        final_ready_for_exam = target_user.ready_for_exam
+    else:
+        parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else target_user.dojo_id
+        parsed_supervisor_id = int(supervisor_sensei_id) if supervisor_sensei_id and str(supervisor_sensei_id).isdigit() else target_user.supervisor_sensei_id
+        if parsed_dojo_id and not parsed_supervisor_id:
+            target_dojo = db.query(Dojo).filter(Dojo.id == parsed_dojo_id).first()
+            if target_dojo and target_dojo.responsible_sensei_id:
+                parsed_supervisor_id = target_dojo.responsible_sensei_id
+        parsed_attendances = int(total_attendances) if total_attendances and str(total_attendances).isdigit() else target_user.total_attendances
+        parsed_ready = str(ready_for_exam).lower() == "true"
+        parsed_active = str(is_active).lower() == "true"
+
+        if current_role == "SENSEI":
+            # Sensei não pode promover alguém para SENSEI/ADMIN nem alterar role de contas privilegiadas
+            if role in ("SENSEI", "ADMIN") or target_user.role in ("SENSEI", "ADMIN") or role not in ALLOWED_ROLES:
+                role = target_user.role
+        elif role not in ALLOWED_ROLES:
+            role = target_user.role
+
+        req_att = get_required_attendances(belt_rank or target_user.belt_rank)
+        final_ready_for_exam = parsed_ready or ((parsed_attendances or 0) >= req_att)
 
     if email and email.strip():
         existing_email_user = db.query(User).filter(User.email == email.strip(), User.id != user_id).first()
@@ -456,8 +478,7 @@ async def update_user(
     target_user.start_date = start_date
     target_user.last_exam_date = last_exam_date
     target_user.total_attendances = parsed_attendances
-    req_att = get_required_attendances(belt_rank or target_user.belt_rank)
-    target_user.ready_for_exam = parsed_ready or (parsed_attendances >= req_att)
+    target_user.ready_for_exam = final_ready_for_exam
     target_user.is_active = parsed_active
     target_user.blood_type = blood_type or "Não Informado"
     target_user.health_insurance = health_insurance
@@ -592,6 +613,9 @@ def get_user_attendances(user_id: int, request: Request, db: Session = Depends(g
     target_user = db.query(User).filter(User.id == user_id).first()
     if not target_user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+
+    if not can_manage_student(current_user, target_user, db):
+        raise HTTPException(status_code=403, detail="Acesso negado ao histórico de presenças deste usuário.")
     
     # Query attendances stored in DB
     db_atts = (

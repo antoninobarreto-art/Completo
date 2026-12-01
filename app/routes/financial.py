@@ -14,6 +14,48 @@ templates = Jinja2Templates(directory=os.path.join(os.path.dirname(os.path.dirna
 templates.env.filters["date_br"] = format_date_br
 templates.env.globals["system_version"] = VERSION
 
+ALLOWED_TX_TYPES = {"RECEITA", "DESPESA"}
+ALLOWED_TX_STATUSES = {"PAID", "PENDING", "OVERDUE"}
+
+
+def _parse_optional_int(value: str | None, allow_all: bool = False) -> int | None:
+    """Converte string opcional em inteiro ou None; levanta ValueError se inválida."""
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if cleaned == "" or (allow_all and cleaned.upper() == "ALL"):
+        return None
+    if not cleaned.isdigit():
+        raise ValueError(f"Valor numérico inválido: {value}")
+    return int(cleaned)
+
+
+def get_sensei_allowed_dojo_ids(current_user: dict, db: Session) -> set:
+    """Retorna todos os IDs de dojos sob responsabilidade ou vínculo do Sensei."""
+    user_id = int(current_user.get("sub"))
+    allowed = set()
+    jwt_dojo_id = current_user.get("dojo_id")
+    if jwt_dojo_id is not None and str(jwt_dojo_id).isdigit():
+        allowed.add(int(jwt_dojo_id))
+    db_sensei = db.query(User).filter(User.id == user_id).first()
+    if db_sensei and db_sensei.dojo_id:
+        allowed.add(db_sensei.dojo_id)
+    managed_dojos = db.query(Dojo.id).filter(Dojo.responsible_sensei_id == user_id).all()
+    for (d_id,) in managed_dojos:
+        allowed.add(d_id)
+    return allowed
+
+
+def can_sensei_access_transaction(tx: FinancialTransaction, allowed_dojo_ids: set, db: Session) -> bool:
+    if not allowed_dojo_ids:
+        return False
+    if tx.dojo_id is not None:
+        return tx.dojo_id in allowed_dojo_ids
+    if tx.user_id is not None:
+        student = db.query(User).filter(User.id == tx.user_id).first()
+        return bool(student and student.dojo_id in allowed_dojo_ids)
+    return False
+
 @router.get("/financial")
 @router.get("/financial/students")
 @router.get("/financial/dojo")
@@ -33,8 +75,7 @@ def financial_page(
         return RedirectResponse(url="/login", status_code=303)
 
     user_role = current_user.get("role")
-    user_id = current_user.get("sub")
-    user_dojo_id = current_user.get("dojo_id")
+    user_id = int(current_user.get("sub"))
 
     path = request.url.path
 
@@ -90,15 +131,25 @@ def financial_page(
     else:
         active_view = "students"
 
-    # Sensei visualiza APENAS o seu dojo
-    if user_role == "SENSEI" and user_dojo_id:
-        dojos = db.query(Dojo).filter(Dojo.id == user_dojo_id).all()
-        students_query = db.query(User).filter(User.role == "STUDENT", User.is_active == True, User.dojo_id == user_dojo_id)
-        tx_query = db.query(FinancialTransaction).filter((FinancialTransaction.dojo_id == user_dojo_id) | (FinancialTransaction.dojo_id == None))
+    # Sensei visualiza APENAS os seus dojos (vínculo direto ou responsável)
+    if user_role == "SENSEI":
+        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        if allowed_dojo_ids:
+            dojos = db.query(Dojo).filter(Dojo.id.in_(allowed_dojo_ids)).all()
+            students_query = db.query(User).filter(User.role == "STUDENT", User.is_active == True, User.dojo_id.in_(allowed_dojo_ids))
+            tx_query = db.query(FinancialTransaction).filter(FinancialTransaction.dojo_id.in_(allowed_dojo_ids))
+        else:
+            dojos = []
+            students_query = db.query(User).filter(User.id == -1)
+            tx_query = db.query(FinancialTransaction).filter(FinancialTransaction.id == -1)
     else:
         dojos = db.query(Dojo).all()
         students_query = db.query(User).filter(User.role == "STUDENT", User.is_active == True)
         tx_query = db.query(FinancialTransaction)
+
+    parsed_dojo_filter = int(dojo_filter) if (dojo_filter and dojo_filter != "ALL" and str(dojo_filter).isdigit()) else None
+    if parsed_dojo_filter is not None:
+        students_query = students_query.filter(User.dojo_id == parsed_dojo_filter)
 
     students = students_query.all()
     all_txs = tx_query.all()
@@ -110,8 +161,8 @@ def financial_page(
     
     if status_filter and status_filter != "ALL":
         student_txs = [t for t in student_txs if t.status == status_filter]
-    if dojo_filter and dojo_filter != "ALL":
-        student_txs = [t for t in student_txs if t.dojo_id == int(dojo_filter)]
+    if parsed_dojo_filter is not None:
+        student_txs = [t for t in student_txs if t.dojo_id == parsed_dojo_filter]
     if category_filter and category_filter != "ALL":
         student_txs = [t for t in student_txs if t.category == category_filter]
     if payment_method_filter and payment_method_filter != "ALL":
@@ -140,7 +191,7 @@ def financial_page(
             fin_status = "PAID"
             adimplentes_count += 1
 
-        last_payment = paid_txs[0].payment_date if paid_txs else "Nenhum registro"
+        last_payment = max((t.payment_date for t in paid_txs if t.payment_date), default="Nenhum registro")
         total_paid_user = sum(t.amount for t in paid_txs)
         total_pending_user = sum(t.amount for t in pending_txs)
 
@@ -167,8 +218,8 @@ def financial_page(
         dojo_txs = [t for t in dojo_txs if t.status == status_filter]
     if type_filter and type_filter != "ALL":
         dojo_txs = [t for t in dojo_txs if t.type == type_filter]
-    if dojo_filter and dojo_filter != "ALL":
-        dojo_txs = [t for t in dojo_txs if t.dojo_id == int(dojo_filter)]
+    if parsed_dojo_filter is not None:
+        dojo_txs = [t for t in dojo_txs if t.dojo_id == parsed_dojo_filter]
     if category_filter and category_filter != "ALL":
         dojo_txs = [t for t in dojo_txs if t.category == category_filter]
     if payment_method_filter and payment_method_filter != "ALL":
@@ -249,21 +300,55 @@ async def create_transaction(
     if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
         return JSONResponse({"detail": "Permissão negada."}, status_code=403)
 
-    payment_date = datetime.date.today().strftime("%Y-%m-%d") if status == "PAID" else None
+    tx_type = (type or "").strip().upper()
+    if tx_type not in ALLOWED_TX_TYPES:
+        return JSONResponse({"detail": "Tipo inválido. Use RECEITA ou DESPESA."}, status_code=400)
 
-    d_id = int(dojo_id) if dojo_id and dojo_id != "" else None
-    u_id = int(user_id) if user_id and user_id != "" else None
+    tx_status = (status or "").strip().upper()
+    if tx_status not in ALLOWED_TX_STATUSES:
+        return JSONResponse({"detail": "Status inválido. Use PAID, PENDING ou OVERDUE."}, status_code=400)
+
+    if amount < 0:
+        return JSONResponse({"detail": "O valor não pode ser negativo."}, status_code=400)
+
+    payment_date = datetime.date.today().strftime("%Y-%m-%d") if tx_status == "PAID" else None
+
+    try:
+        d_id = _parse_optional_int(dojo_id)
+        u_id = _parse_optional_int(user_id)
+    except ValueError:
+        return JSONResponse({"detail": "Identificador de dojo ou aluno inválido."}, status_code=400)
+
+    target_student = None
+    if u_id is not None:
+        target_student = db.query(User).filter(User.id == u_id).first()
+        if not target_student:
+            return JSONResponse({"detail": "Aluno não encontrado."}, status_code=404)
+        if d_id is None and target_student.dojo_id is not None:
+            d_id = target_student.dojo_id
+
+    if current_user.get("role") == "SENSEI":
+        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        if not allowed_dojo_ids:
+            return JSONResponse({"detail": "Permissão negada. Nenhum dojo associado ao seu perfil."}, status_code=403)
+        if target_student is not None and target_student.dojo_id not in allowed_dojo_ids:
+            return JSONResponse({"detail": "Permissão negada. O aluno não pertence aos seus dojos."}, status_code=403)
+        if d_id is None or d_id not in allowed_dojo_ids:
+            return JSONResponse({"detail": "Permissão negada. Você só pode lançar movimentações nos seus próprios dojos."}, status_code=403)
+
+    if d_id is not None and not db.query(Dojo.id).filter(Dojo.id == d_id).first():
+        return JSONResponse({"detail": "Dojo não encontrado."}, status_code=400)
 
     transaction = FinancialTransaction(
         description=description,
         amount=amount,
-        type=type,
+        type=tx_type,
         category=category,
         dojo_id=d_id,
         user_id=u_id,
         due_date=due_date,
         payment_date=payment_date,
-        status=status,
+        status=tx_status,
         payment_method=payment_method if payment_method != "" else None,
         notes=notes if notes != "" else None
     )
@@ -287,6 +372,11 @@ async def toggle_financial_status(
     tx = db.query(FinancialTransaction).filter(FinancialTransaction.id == id).first()
     if not tx:
         return JSONResponse({"detail": "Lançamento não encontrado."}, status_code=404)
+
+    if current_user.get("role") == "SENSEI":
+        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        if not can_sensei_access_transaction(tx, allowed_dojo_ids, db):
+            return JSONResponse({"detail": "Permissão negada. Lançamento fora dos seus dojos."}, status_code=403)
 
     if tx.status == "PAID":
         tx.status = "PENDING"
@@ -314,6 +404,11 @@ async def delete_transaction(
     if not tx:
         return JSONResponse({"detail": "Lançamento não encontrado."}, status_code=404)
 
+    if current_user.get("role") == "SENSEI":
+        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        if not can_sensei_access_transaction(tx, allowed_dojo_ids, db):
+            return JSONResponse({"detail": "Permissão negada. Lançamento fora dos seus dojos."}, status_code=403)
+
     db.delete(tx)
     db.commit()
     return RedirectResponse(url=f"/financial?view={redirect_view}", status_code=303)
@@ -332,6 +427,9 @@ async def generate_monthly_fees(
     if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
         return JSONResponse({"detail": "Permissão negada."}, status_code=403)
 
+    if amount < 0:
+        return JSONResponse({"detail": "O valor não pode ser negativo."}, status_code=400)
+
     today = datetime.date.today()
     target_date_str = month_year or today.strftime("%m/%Y")
     
@@ -344,8 +442,23 @@ async def generate_monthly_fees(
         due_date_str = today.strftime("%Y-%m-10")
 
     query_students = db.query(User).filter(User.role == "STUDENT", User.is_active == True)
-    if dojo_id and dojo_id != "ALL" and dojo_id != "":
-        query_students = query_students.filter(User.dojo_id == int(dojo_id))
+    try:
+        parsed_dojo_id = _parse_optional_int(dojo_id, allow_all=True)
+    except ValueError:
+        return JSONResponse({"detail": "Identificador de dojo inválido."}, status_code=400)
+
+    if current_user.get("role") == "SENSEI":
+        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        if not allowed_dojo_ids:
+            return JSONResponse({"detail": "Permissão negada. Nenhum dojo associado ao seu perfil."}, status_code=403)
+        if parsed_dojo_id is not None:
+            if parsed_dojo_id not in allowed_dojo_ids:
+                return JSONResponse({"detail": "Permissão negada. Você só pode gerar mensalidades para os seus dojos."}, status_code=403)
+            query_students = query_students.filter(User.dojo_id == parsed_dojo_id)
+        else:
+            query_students = query_students.filter(User.dojo_id.in_(allowed_dojo_ids))
+    elif parsed_dojo_id is not None:
+        query_students = query_students.filter(User.dojo_id == parsed_dojo_id)
 
     students = query_students.all()
 
@@ -402,17 +515,54 @@ async def update_transaction(
     if not tx:
         return JSONResponse({"detail": "Lançamento não encontrado."}, status_code=404)
 
+    tx_type = (type or "").strip().upper()
+    if tx_type not in ALLOWED_TX_TYPES:
+        return JSONResponse({"detail": "Tipo inválido. Use RECEITA ou DESPESA."}, status_code=400)
+
+    tx_status = (status or "").strip().upper()
+    if tx_status not in ALLOWED_TX_STATUSES:
+        return JSONResponse({"detail": "Status inválido. Use PAID, PENDING ou OVERDUE."}, status_code=400)
+
+    if amount < 0:
+        return JSONResponse({"detail": "O valor não pode ser negativo."}, status_code=400)
+
+    try:
+        new_dojo_id = _parse_optional_int(dojo_id)
+        new_user_id = _parse_optional_int(user_id)
+    except ValueError:
+        return JSONResponse({"detail": "Identificador de dojo ou aluno inválido."}, status_code=400)
+
+    target_stu = None
+    if new_user_id is not None:
+        target_stu = db.query(User).filter(User.id == new_user_id).first()
+        if not target_stu:
+            return JSONResponse({"detail": "Aluno não encontrado."}, status_code=404)
+        if new_dojo_id is None and target_stu.dojo_id is not None:
+            new_dojo_id = target_stu.dojo_id
+
+    if current_user.get("role") == "SENSEI":
+        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        if not can_sensei_access_transaction(tx, allowed_dojo_ids, db):
+            return JSONResponse({"detail": "Permissão negada. Lançamento fora dos seus dojos."}, status_code=403)
+        if target_stu is not None and target_stu.dojo_id not in allowed_dojo_ids:
+            return JSONResponse({"detail": "Permissão negada. O aluno não pertence aos seus dojos."}, status_code=403)
+        if new_dojo_id is None or new_dojo_id not in allowed_dojo_ids:
+            return JSONResponse({"detail": "Permissão negada. Dojo de destino fora dos seus dojos."}, status_code=403)
+
+    if new_dojo_id is not None and not db.query(Dojo.id).filter(Dojo.id == new_dojo_id).first():
+        return JSONResponse({"detail": "Dojo não encontrado."}, status_code=400)
+
     tx.description = description
     tx.amount = amount
-    tx.type = type
+    tx.type = tx_type
     tx.category = category
-    tx.dojo_id = int(dojo_id) if dojo_id and dojo_id != "" else None
-    tx.user_id = int(user_id) if user_id and user_id != "" else None
+    tx.dojo_id = new_dojo_id
+    tx.user_id = new_user_id
     tx.due_date = due_date
-    tx.status = status
-    if status == "PAID" and not tx.payment_date:
+    tx.status = tx_status
+    if tx_status == "PAID" and not tx.payment_date:
         tx.payment_date = datetime.date.today().strftime("%Y-%m-%d")
-    elif status != "PAID":
+    elif tx_status != "PAID":
         tx.payment_date = None
     tx.payment_method = payment_method if payment_method != "" else None
     tx.notes = notes if notes != "" else None

@@ -954,7 +954,9 @@
                     <div class="form-group">
                         <label class="form-label">Dojo Pertencente</label>
                         <select name="dojo_id" class="form-select">
-                            <option value="">Geral (Todos os Dojos)</option>
+                            {% if current_user and current_user.role == 'ADMIN' %}
+                                <option value="">Geral (Todos os Dojos)</option>
+                            {% endif %}
                             {% for d in dojos %}
                                 <option value="{{ d.id }}">{{ d.name }}</option>
                             {% endfor %}
@@ -1066,7 +1068,9 @@
                     <div class="form-group">
                         <label class="form-label">Dojo Relacionado</label>
                         <select id="edit-dojo-id" name="dojo_id" class="form-select">
-                            <option value="">Geral (Todos os Dojos)</option>
+                            {% if current_user and current_user.role == 'ADMIN' %}
+                                <option value="">Geral (Todos os Dojos)</option>
+                            {% endif %}
                             {% for d in dojos %}
                                 <option value="{{ d.id }}">{{ d.name }}</option>
                             {% endfor %}

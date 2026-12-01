@@ -1228,6 +1228,25 @@
 </div>
 
 <script>
+function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function safeImageUrl(url, fallback) {
+    if (!url || typeof url !== 'string') return fallback;
+    const trimmed = url.trim();
+    if (trimmed.startsWith('/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+        return trimmed;
+    }
+    return fallback;
+}
+
 function getRequiredAttendances(beltRank) {
     if (!beltRank) return 60;
     const r = beltRank.toLowerCase();
@@ -1248,9 +1267,9 @@ function openDojoDetailsModal(data) {
     if (!modal) return;
 
     // Foto e Cabeçalho
-    document.getElementById('detail-dojo-photo').src = data.photo_url || 'https://images.unsplash.com/photo-1518611012118-696072aa579a?w=600';
+    document.getElementById('detail-dojo-photo').src = safeImageUrl(data.photo_url, 'https://images.unsplash.com/photo-1518611012118-696072aa579a?w=600');
     document.getElementById('detail-dojo-name').textContent = data.name;
-    document.getElementById('detail-dojo-address').innerHTML = `<i class="fa-solid fa-location-dot" style="color: var(--accent-cyan);"></i> ${data.address} · ${data.city}`;
+    document.getElementById('detail-dojo-address').innerHTML = `<i class="fa-solid fa-location-dot" style="color: var(--accent-cyan);"></i> ${escapeHtml(data.address)} · ${escapeHtml(data.city)}`;
     
     const academyBadge = document.getElementById('detail-dojo-academy-badge');
     if (data.academy) {
@@ -1273,14 +1292,15 @@ function openDojoDetailsModal(data) {
     const senseiBox = document.getElementById('detail-dojo-sensei-box');
     if (data.responsible_sensei && data.responsible_sensei.name) {
         const s = data.responsible_sensei;
+        const senseiPhoto = safeImageUrl(s.photo_url, 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100');
         senseiBox.innerHTML = `
             <div style="display: flex; align-items: center; gap: 0.9rem;">
-                <img src="${s.photo_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'}" style="width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 2px solid var(--accent-amber);">
+                <img src="${escapeHtml(senseiPhoto)}" style="width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 2px solid var(--accent-amber);">
                 <div>
-                    <strong style="color: white; font-size: 1rem; display: block;">${s.name}</strong>
-                    <span class="badge badge-amber" style="font-size: 0.75rem; margin-top: 0.25rem; display: inline-block;">${s.belt_rank || 'Sensei'}</span>
-                    ${s.email ? `<br><small style="color: var(--text-muted); font-size: 0.75rem;"><i class="fa-solid fa-envelope"></i> ${s.email}</small>` : ''}
-                    ${s.phone ? `<br><small style="color: var(--text-muted); font-size: 0.75rem;"><i class="fa-solid fa-phone"></i> ${s.phone}</small>` : ''}
+                    <strong style="color: white; font-size: 1rem; display: block;">${escapeHtml(s.name)}</strong>
+                    <span class="badge badge-amber" style="font-size: 0.75rem; margin-top: 0.25rem; display: inline-block;">${escapeHtml(s.belt_rank || 'Sensei')}</span>
+                    ${s.email ? `<br><small style="color: var(--text-muted); font-size: 0.75rem;"><i class="fa-solid fa-envelope"></i> ${escapeHtml(s.email)}</small>` : ''}
+                    ${s.phone ? `<br><small style="color: var(--text-muted); font-size: 0.75rem;"><i class="fa-solid fa-phone"></i> ${escapeHtml(s.phone)}</small>` : ''}
                 </div>
             </div>
         `;
@@ -1295,15 +1315,18 @@ function openDojoDetailsModal(data) {
     // Instrutores das Turmas
     const instBox = document.getElementById('detail-dojo-instructors-box');
     if (data.instructors && data.instructors.length > 0) {
-        instBox.innerHTML = data.instructors.map(inst => `
+        instBox.innerHTML = data.instructors.map(inst => {
+            const instPhoto = safeImageUrl(inst.photo_url, 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100');
+            return `
             <div style="display: flex; align-items: center; gap: 0.7rem; margin-bottom: 0.6rem;">
-                <img src="${inst.photo_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1px solid var(--accent-cyan);">
+                <img src="${escapeHtml(instPhoto)}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1px solid var(--accent-cyan);">
                 <div>
-                    <strong style="color: white; font-size: 0.9rem; display: block;">${inst.name}</strong>
-                    <small style="color: var(--accent-cyan); font-size: 0.75rem;">${inst.belt_rank}</small>
+                    <strong style="color: white; font-size: 0.9rem; display: block;">${escapeHtml(inst.name)}</strong>
+                    <small style="color: var(--accent-cyan); font-size: 0.75rem;">${escapeHtml(inst.belt_rank)}</small>
                 </div>
             </div>
-        `).join('');
+        `;
+        }).join('');
     } else {
         instBox.innerHTML = `
             <span style="color: var(--text-dim); font-size: 0.9rem; font-style: italic;">
@@ -1324,21 +1347,23 @@ function openDojoDetailsModal(data) {
     if (data.students && data.students.length > 0) {
         studentsList.innerHTML = data.students.map((st, index) => {
             const req = st.req_attendances || getRequiredAttendances(st.belt_rank);
+            const safeStName = escapeHtml(st.name);
+            const stPhoto = safeImageUrl(st.photo_url, 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100');
             const nameHtml = canManage 
-                ? `<a href="javascript:void(0)" onclick="openEditStudentModalFromDetail(${index})" style="color: var(--accent-cyan); font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="Clique para abrir as informações do aluno">${st.name} <i class="fa-solid fa-up-right-from-square" style="font-size: 0.75rem;"></i></a>`
-                : `<strong style="color: white;">${st.name}</strong>`;
+                ? `<a href="javascript:void(0)" onclick="openEditStudentModalFromDetail(${index})" style="color: var(--accent-cyan); font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="Clique para abrir as informações do aluno">${safeStName} <i class="fa-solid fa-up-right-from-square" style="font-size: 0.75rem;"></i></a>`
+                : `<strong style="color: white;">${safeStName}</strong>`;
 
             return `
             <tr>
                 <td style="display: flex; align-items: center; gap: 0.65rem;">
-                    <img src="${st.photo_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100'}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover;">
+                    <img src="${escapeHtml(stPhoto)}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover;">
                     <div>
                         ${nameHtml}
-                        <br><small style="color: var(--text-dim); font-size: 0.75rem;">${st.email}</small>
+                        <br><small style="color: var(--text-dim); font-size: 0.75rem;">${escapeHtml(st.email)}</small>
                     </div>
                 </td>
-                <td><span class="badge badge-primary" style="font-size: 0.75rem;">${st.belt_rank}</span></td>
-                <td><strong style="color: var(--accent-cyan); font-size: 1rem;">${st.total_attendances}</strong> / ${req} treinos</td>
+                <td><span class="badge badge-primary" style="font-size: 0.75rem;">${escapeHtml(st.belt_rank)}</span></td>
+                <td><strong style="color: var(--accent-cyan); font-size: 1rem;">${escapeHtml(st.total_attendances)}</strong> / ${escapeHtml(req)} treinos</td>
                 <td>
                     ${st.ready_for_exam 
                         ? '<span class="badge badge-emerald" style="font-size: 0.75rem;"><i class="fa-solid fa-circle-check"></i> Apto a Exame</span>' 
@@ -1703,7 +1728,7 @@ async function openStudentAttendancesModal(userId, userName) {
         <tr>
             <td colspan="4" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">
                 <i class="fa-solid fa-spinner fa-spin" style="font-size: 1.8rem; color: var(--accent-cyan);"></i>
-                <div style="margin-top: 0.6rem; font-weight: 600;">Carregando histórico de presenças de ${userName}...</div>
+                <div style="margin-top: 0.6rem; font-weight: 600;">Carregando histórico de presenças de ${escapeHtml(userName)}...</div>
             </td>
         </tr>
     `;
@@ -1715,7 +1740,7 @@ async function openStudentAttendancesModal(userId, userName) {
         const data = await response.json();
 
         document.getElementById('att-modal-user-name').textContent = data.user_name || userName;
-        document.getElementById('att-modal-user-photo').src = data.user_photo || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200';
+        document.getElementById('att-modal-user-photo').src = safeImageUrl(data.user_photo, 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200');
         document.getElementById('att-modal-user-rank').textContent = data.belt_rank || 'Iniciante';
         document.getElementById('att-modal-user-dojo').textContent = `Dojo: ${data.user_dojo} • Sensei Responsável: ${data.user_sensei}`;
         
@@ -1730,12 +1755,30 @@ async function openStudentAttendancesModal(userId, userName) {
         });
 
         if (dojoSelect) {
-            dojoSelect.innerHTML = '<option value="all">Todos os Dojos</option>' + 
-                Array.from(dojos).map(d => `<option value="${d}">${d}</option>`).join('');
+            dojoSelect.replaceChildren();
+            const defaultOpt = document.createElement('option');
+            defaultOpt.value = 'all';
+            defaultOpt.textContent = 'Todos os Dojos';
+            dojoSelect.appendChild(defaultOpt);
+            Array.from(dojos).forEach(d => {
+                const opt = document.createElement('option');
+                opt.value = d;
+                opt.textContent = d;
+                dojoSelect.appendChild(opt);
+            });
         }
         if (senseiSelect) {
-            senseiSelect.innerHTML = '<option value="all">Todos os Senseis</option>' + 
-                Array.from(senseis).map(s => `<option value="${s}">${s}</option>`).join('');
+            senseiSelect.replaceChildren();
+            const defaultOpt = document.createElement('option');
+            defaultOpt.value = 'all';
+            defaultOpt.textContent = 'Todos os Senseis';
+            senseiSelect.appendChild(defaultOpt);
+            Array.from(senseis).forEach(s => {
+                const opt = document.createElement('option');
+                opt.value = s;
+                opt.textContent = s;
+                senseiSelect.appendChild(opt);
+            });
         }
 
         applyStudentAttendancesFilter();
@@ -1870,17 +1913,17 @@ function applyStudentAttendancesFilter() {
     tbody.innerHTML = filtered.map(a => `
         <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.05); transition: background 0.15s ease;" onmouseover="this.style.background='rgba(255,255,255,0.03)'" onmouseout="this.style.background='transparent'">
             <td style="padding: 0.65rem 0.75rem; white-space: nowrap;">
-                <strong style="color: white;"><i class="fa-solid fa-calendar-day" style="color: var(--accent-cyan); margin-right: 0.35rem;"></i> ${a.date}</strong>
+                <strong style="color: white;"><i class="fa-solid fa-calendar-day" style="color: var(--accent-cyan); margin-right: 0.35rem;"></i> ${escapeHtml(a.date)}</strong>
             </td>
             <td style="padding: 0.65rem 0.75rem;">
-                <span style="color: #e2e8f0; font-weight: 600;"><i class="fa-solid fa-torii-gate" style="color: var(--accent-cyan); margin-right: 0.25rem; font-size: 0.75rem;"></i> ${a.dojo_name}</span>
+                <span style="color: #e2e8f0; font-weight: 600;"><i class="fa-solid fa-torii-gate" style="color: var(--accent-cyan); margin-right: 0.25rem; font-size: 0.75rem;"></i> ${escapeHtml(a.dojo_name)}</span>
             </td>
             <td style="padding: 0.65rem 0.75rem;">
-                <div style="color: white; font-weight: 500;">${a.schedule_title}</div>
-                <small style="color: var(--text-dim);">${a.time}</small>
+                <div style="color: white; font-weight: 500;">${escapeHtml(a.schedule_title)}</div>
+                <small style="color: var(--text-dim);">${escapeHtml(a.time)}</small>
             </td>
             <td style="padding: 0.65rem 0.75rem; color: var(--text-muted);">
-                <i class="fa-solid fa-user-tie" style="color: var(--accent-amber); margin-right: 0.25rem; font-size: 0.75rem;"></i> ${a.instructor_name}
+                <i class="fa-solid fa-user-tie" style="color: var(--accent-amber); margin-right: 0.25rem; font-size: 0.75rem;"></i> ${escapeHtml(a.instructor_name)}
             </td>
         </tr>
     `).join('');

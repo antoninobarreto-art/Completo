@@ -17,6 +17,11 @@ ENV/
 # Backups locais do banco (rotina scripts/backup_db.py)
 backups/
 
+# Dados sensiveis / LGPD / Cookies / Uploads de producao (NUNCA versionar)
+cookies.txt
+*.xlsx
+app/static/uploads/
+
 # Antigravity / Agent Scratch
 scratch/
 .system_generated/

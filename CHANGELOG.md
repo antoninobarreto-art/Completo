@@ -5,6 +5,27 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.5.0] - 2026-12-01
+
+### Adicionado
+- **Agenda Semanal Dinâmica (`America/Sao_Paulo`)**: Navegação real entre semanas (`?week_start=YYYY-MM-DD`) com atalho `Hoje`, cabeçalhos calculados dinamicamente e nova rota `POST /api/schedules/{schedule_id}/delete` com RBAC por dojo.
+- **Migração e Higienização Idempotente do Banco (`scripts/migrate_bloco2_db.py`)**: Rotina com backup online automático prévio, normalização `INCOME → RECEITA`, saneamento de 12 violações de chave estrangeira, ajuste de `PRAGMA user_version = 1` e ativação do modo `WAL`.
+- **Suíte de Testes Automatizados**: Adicionados `tests/test_bloco2_financial_db.py`, `tests/test_bloco3_schedule_crud.py` e `tests/test_bloco4_security_deploy.py` (18 novos testes em banco SQLite temporário isolado cobrindo segurança, financeiro, agenda/CRUD, cookie `Secure`, `systemd` e deploy).
+- **Documentação de Auditoria e Resumos por Bloco**: Adicionados `AUDITORIA_COMPLETA_RECOMENDACOES_01122026.md`, `Bloco2Alteracoes-011226.md`, `Bloco3Alteracoes01122026.md` e `Bloco4Alteracoes01122026.md`.
+
+### Alterado / Refatorado
+- **Cookie Seguro em Produção (`app/routes/auth_routes.py`)**: Parametrizada a flag `secure=True` no cookie `access_token` quando `ENVIRONMENT=production` (HTTPS), mantendo `secure=False` em desenvolvimento local HTTP, aplicada em `/login` e `/logout`.
+- **Serviço `systemd` (`scripts/dojocho.service`) e Roteiro de Deploy (`originais/Roteiro_de_Deploy_Corrigido.md`)**: Corrigida seção `[Unit]`, adicionado `ENVIRONMENT=production` e `EnvironmentFile`, ajustado Uvicorn para `--workers 1 --host 127.0.0.1 --port 8000 --proxy-headers`, substituído fluxo manual via `tmux` por `systemd`, incluído backup/restauração obrigatória de `rioaiki.db` e `app/static/uploads/`, permissões seguras `755`/`644` (removido `chmod 777`) e criação de `.env` com `chmod 600` e `openssl rand -hex 32`.
+- **Higienização LGPD no Git (`.gitignore`)**: Ignorados `cookies.txt`, `*.xlsx` e `app/static/uploads/` (mantendo `*.db`, `.env` e `backups/`); planilhas e uploads removidos do rastreamento Git preservando arquivos locais; `cookies.txt` removido do repositório e do disco.
+- **Auto-seed Seguro (`app/main.py`), SQLite WAL (`app/database.py`) e Validação de Schema (`app/version.py`)**: Auto-seed restrito a ambiente de desenvolvimento; habilitados `PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout=5000` e `PRAGMA foreign_keys=ON`; `validate_db_schema_version()` passa a validar `PRAGMA user_version == DB_SCHEMA_VERSION`.
+
+### Corrigido
+- **Segurança Crítica & RBAC (Bloco 1)**: Bloqueada escalação de privilégio `STUDENT → ADMIN` em `update_user()`, removido endpoint público `/api/import/faixa-preta`, restringido CORS para origens explícitas, corrigido IDOR em `/api/users/{user_id}/attendances` e mitigado DOM XSS nos templates `page2_management.html` e `page5_events.html`.
+- **Módulo Financeiro (Bloco 2)**: Incluído `dojo_id` no JWT, aplicado isolamento estrito por dojo para `SENSEI` em leituras e mutações, e normalizado `type` (`INCOME → RECEITA`) com validação estrita `{"RECEITA", "DESPESA"}` (corrigindo receitas zeradas).
+- **Agenda, CRUD de Usuários/Dojos e Eventos (Bloco 3)**: Removidas datas hardcoded na agenda, escopo do status `Realizado` restrito à semana exibida, taxa de presença calculada sobre alunos ativos do dojo da turma, tratamento de e-mail duplicado retornando HTTP `400`, exclusão segura de usuários/dojos sob `PRAGMA foreign_keys=ON` (bloqueando exclusão quando houver histórico financeiro) e preservação de `is_completed`/`is_present` na edição de eventos.
+
+---
+
 ## [2.4.2] - 2026-08-21
 
 ### Adicionado

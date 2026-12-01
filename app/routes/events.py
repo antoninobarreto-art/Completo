@@ -269,63 +269,142 @@ async def update_event(
     elif photo_url and photo_url.strip():
         event.photo_url = photo_url.strip()
 
-    # Process Tasks on Update
-    form_data = await request.form()
+    # Process Tasks on Update (preserva is_completed das tarefas existentes)
+    task_ids_raw = form_data.getlist("task_ids")
     task_descriptions = form_data.getlist("task_descriptions")
     task_dates = form_data.getlist("task_dates")
     task_assigned_ids = form_data.getlist("task_assigned_ids")
 
-    # Replace existing tasks
-    db.query(EventTask).filter(EventTask.event_id == event.id).delete()
-    for i, desc in enumerate(task_descriptions):
-        if desc and desc.strip():
-            due = task_dates[i] if i < len(task_dates) else None
-            assigned_raw = task_assigned_ids[i] if i < len(task_assigned_ids) else None
-            parsed_assigned_id = int(assigned_raw) if assigned_raw and str(assigned_raw).isdigit() else None
+    existing_tasks = db.query(EventTask).filter(EventTask.event_id == event.id).all()
+    existing_tasks_by_id = {t.id: t for t in existing_tasks}
+    tasks_by_desc: dict[str, list[EventTask]] = {}
+    for t in existing_tasks:
+        key = (t.description or "").strip().lower()
+        tasks_by_desc.setdefault(key, []).append(t)
 
+    kept_task_ids: set[int] = set()
+    for i, desc in enumerate(task_descriptions):
+        if not desc or not desc.strip():
+            continue
+        clean_desc = desc.strip()
+        due = task_dates[i] if i < len(task_dates) else None
+        clean_due = due.strip() if due and due.strip() else None
+        assigned_raw = task_assigned_ids[i] if i < len(task_assigned_ids) else None
+        parsed_assigned_id = int(assigned_raw) if assigned_raw and str(assigned_raw).isdigit() else None
+
+        matched_task = None
+        if i < len(task_ids_raw) and str(task_ids_raw[i]).strip().isdigit():
+            tid = int(str(task_ids_raw[i]).strip())
+            cand = existing_tasks_by_id.get(tid)
+            if cand and cand.id not in kept_task_ids:
+                matched_task = cand
+        elif not task_ids_raw:
+            for cand in tasks_by_desc.get(clean_desc.lower(), []):
+                if cand.id not in kept_task_ids:
+                    matched_task = cand
+                    break
+
+        if matched_task is not None:
+            matched_task.description = clean_desc
+            matched_task.due_date = clean_due
+            matched_task.assigned_user_id = parsed_assigned_id
+            kept_task_ids.add(matched_task.id)
+        else:
             task = EventTask(
                 event_id=event.id,
                 assigned_user_id=parsed_assigned_id,
-                description=desc.strip(),
-                due_date=due.strip() if due else None
+                description=clean_desc,
+                due_date=clean_due,
+                is_completed=False,
             )
             db.add(task)
 
-    # Process Presences / Attendance confirmation
-    present_user_ids_raw = form_data.getlist("present_user_ids")
-    present_ids = set([int(x) for x in present_user_ids_raw if str(x).isdigit()])
-    
-    existing_presences = db.query(EventPresence).filter(EventPresence.event_id == event.id).all()
-    for p in existing_presences:
-        if p.user_id in present_ids:
-            p.status = "ATTENDED"
-        else:
-            p.status = "CONFIRMED"
+    for existing_task in existing_tasks:
+        if existing_task.id not in kept_task_ids:
+            db.delete(existing_task)
 
-    # Process External Participants on Update
+    # Process Presences / Attendance confirmation
+    has_presence_update = ("presences_submitted" in form_data) or ("present_user_ids" in form_data) or ("present_external_ids" in form_data)
+    if ("presences_submitted" in form_data) or ("present_user_ids" in form_data):
+        present_user_ids_raw = form_data.getlist("present_user_ids")
+        present_ids = {int(x) for x in present_user_ids_raw if str(x).isdigit()}
+
+        existing_presences = db.query(EventPresence).filter(EventPresence.event_id == event.id).all()
+        for p in existing_presences:
+            p.status = "ATTENDED" if p.user_id in present_ids else "CONFIRMED"
+
+    # Process External Participants on Update (preserva/atualiza is_present sem apagar participantes)
+    external_ids_raw = form_data.getlist("external_ids")
     external_names = form_data.getlist("external_names")
     external_dojos = form_data.getlist("external_dojos")
     external_associations = form_data.getlist("external_associations")
     external_ranks = form_data.getlist("external_ranks")
     present_external_ids_raw = form_data.getlist("present_external_ids")
-    present_external_ids = set([int(x) for x in present_external_ids_raw if str(x).isdigit()])
+    present_external_ids = {int(x) for x in present_external_ids_raw if str(x).isdigit()}
 
-    db.query(EventExternalParticipant).filter(EventExternalParticipant.event_id == event.id).delete()
+    existing_externals = db.query(EventExternalParticipant).filter(EventExternalParticipant.event_id == event.id).all()
+    existing_ext_by_id = {ep.id: ep for ep in existing_externals}
+    ext_by_name_dojo: dict[tuple[str, str], list[EventExternalParticipant]] = {}
+    ext_by_name: dict[str, list[EventExternalParticipant]] = {}
+    for ep in existing_externals:
+        n_key = (ep.name or "").strip().lower()
+        d_key = (ep.dojo or "").strip().lower()
+        ext_by_name_dojo.setdefault((n_key, d_key), []).append(ep)
+        ext_by_name.setdefault(n_key, []).append(ep)
+
+    kept_external_ids: set[int] = set()
     for i, ext_name in enumerate(external_names):
-        if ext_name and ext_name.strip():
-            ext_dojo = external_dojos[i] if i < len(external_dojos) else None
-            ext_assoc = external_associations[i] if i < len(external_associations) else None
-            ext_rank = external_ranks[i] if i < len(external_ranks) else None
+        if not ext_name or not ext_name.strip():
+            continue
+        clean_name = ext_name.strip()
+        ext_dojo = external_dojos[i] if i < len(external_dojos) else None
+        ext_assoc = external_associations[i] if i < len(external_associations) else None
+        ext_rank = external_ranks[i] if i < len(external_ranks) else None
+        clean_dojo = ext_dojo.strip() if ext_dojo and ext_dojo.strip() else None
+        clean_assoc = ext_assoc.strip() if ext_assoc and ext_assoc.strip() else None
+        clean_rank = ext_rank.strip() if ext_rank and ext_rank.strip() else None
 
+        matched_ext = None
+        if i < len(external_ids_raw) and str(external_ids_raw[i]).strip().isdigit():
+            eid = int(str(external_ids_raw[i]).strip())
+            cand = existing_ext_by_id.get(eid)
+            if cand and cand.id not in kept_external_ids:
+                matched_ext = cand
+        elif not external_ids_raw:
+            n_key = clean_name.lower()
+            d_key = (clean_dojo or "").lower()
+            for cand in ext_by_name_dojo.get((n_key, d_key), []):
+                if cand.id not in kept_external_ids:
+                    matched_ext = cand
+                    break
+            if matched_ext is None:
+                for cand in ext_by_name.get(n_key, []):
+                    if cand.id not in kept_external_ids:
+                        matched_ext = cand
+                        break
+
+        if matched_ext is not None:
+            matched_ext.name = clean_name
+            matched_ext.dojo = clean_dojo
+            matched_ext.association = clean_assoc
+            matched_ext.belt_rank = clean_rank
+            if has_presence_update:
+                matched_ext.is_present = matched_ext.id in present_external_ids
+            kept_external_ids.add(matched_ext.id)
+        else:
             ext_p = EventExternalParticipant(
                 event_id=event.id,
-                name=ext_name.strip(),
-                dojo=ext_dojo.strip() if ext_dojo else None,
-                association=ext_assoc.strip() if ext_assoc else None,
-                belt_rank=ext_rank.strip() if ext_rank else None,
-                is_present=True
+                name=clean_name,
+                dojo=clean_dojo,
+                association=clean_assoc,
+                belt_rank=clean_rank,
+                is_present=True,
             )
             db.add(ext_p)
+
+    for existing_ext in existing_externals:
+        if existing_ext.id not in kept_external_ids:
+            db.delete(existing_ext)
 
     db.commit()
     return RedirectResponse(url="/events", status_code=303)

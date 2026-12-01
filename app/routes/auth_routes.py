@@ -15,6 +15,10 @@ router = APIRouter()
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates"))
 templates.env.globals["system_version"] = VERSION
 
+def _is_secure_cookie() -> bool:
+    """Ativa flag Secure no cookie de sessão apenas quando ENVIRONMENT=production (HTTPS)."""
+    return os.getenv("ENVIRONMENT", "").strip().lower() == "production"
+
 @router.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, msg: str = None, error: str = None):
     # Se já tem token VÁLIDO, redireciona para a home
@@ -30,7 +34,13 @@ def login_page(request: Request, msg: str = None, error: str = None):
         context={"error": error, "msg": msg}
     )
     if token and not decode_access_token(token):
-        response.delete_cookie("access_token", path="/")
+        response.delete_cookie(
+            "access_token",
+            path="/",
+            httponly=True,
+            secure=_is_secure_cookie(),
+            samesite="lax"
+        )
     return response
 
 @router.post("/login")
@@ -85,6 +95,7 @@ def login_submit(
         key="access_token",
         value=token,
         httponly=True,
+        secure=_is_secure_cookie(),
         max_age=60 * 60 * 8, # 8 horas
         path="/",
         samesite="lax"
@@ -94,7 +105,13 @@ def login_submit(
 @router.get("/logout")
 def logout():
     response = RedirectResponse(url="/login", status_code=303)
-    response.delete_cookie("access_token", path="/")
+    response.delete_cookie(
+        "access_token",
+        path="/",
+        httponly=True,
+        secure=_is_secure_cookie(),
+        samesite="lax"
+    )
     return response
 
 # REQUISIÇÃO DE RECUPERAÇÃO DE SENHA ("Esqueceu a senha?")

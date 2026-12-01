@@ -33,11 +33,14 @@
         <button class="btn btn-secondary btn-sm" onclick="changeWeek(-1)" title="Semana Anterior"><i class="fa-solid fa-chevron-left"></i></button>
         <span class="date-range-text">
             <i class="fa-regular fa-calendar"></i>
-            <span id="week-dates-span" onclick="openWeekCalendar()" style="cursor: pointer;" title="Clique para escolher data no calendário">27/07/2026 até 02/08/2026</span>
+            <span id="week-dates-span" onclick="openWeekCalendar()" style="cursor: pointer;" title="Clique para escolher data no calendário">{{ week_range_label }}</span>
             <i class="fa-solid fa-caret-down date-range-caret" onclick="openWeekCalendar()" title="Clique para abrir o calendário"></i>
         </span>
-        <input type="date" id="week-date-input" style="position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; clip: rect(0,0,0,0); color-scheme: dark;" onchange="onDateSelected(this.value)">
+        <input type="date" id="week-date-input" value="{{ week_start_iso }}" style="position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; clip: rect(0,0,0,0); color-scheme: dark;" onchange="onDateSelected(this.value)">
         <button class="btn btn-secondary btn-sm" onclick="changeWeek(1)" title="Próxima Semana"><i class="fa-solid fa-chevron-right"></i></button>
+        {% if week_start_iso != current_week_start_iso %}
+        <a href="/schedule" class="btn btn-secondary btn-sm" title="Voltar para a semana atual" style="margin-left: 0.25rem;">Hoje</a>
+        {% endif %}
     </div>
 </div>
 
@@ -74,7 +77,7 @@
         <div class="diario-card {{ item.stripe }} filterable-item" 
              data-dojo="{{ item.schedule.dojo_id }}" 
              data-status="{{ item.status }}"
-             onclick="openSessionModal({{ item.schedule.id }}, '{{ item.schedule.title }}', '{{ item.schedule.dojo.name }}', {{ item.schedule.dojo_id }}, [{% if item.session and item.session.attendances %}{% for att in item.session.attendances %}{{ att.user_id }},{% endfor %}{% endif %}])">
+             onclick="openSessionModal({{ item.schedule.id }}, '{{ item.schedule.title|replace('\'', '\\\'') }}', '{{ item.schedule.dojo.name|replace('\'', '\\\'') }}', {{ item.schedule.dojo_id }}, [{% if item.session and item.session.attendances %}{% for att in item.session.attendances %}{{ att.user_id }},{% endfor %}{% endif %}], '{{ item.session.date if item.session else col.date_iso }}')">
             
             <div class="diario-card-header">
                 <span class="diario-time">
@@ -87,7 +90,9 @@
                     {% if item.session and item.session.document_url %}
                         <i class="fa-solid fa-file-lines" style="color: var(--accent-amber); font-size: 0.75rem; margin-right: 4px;" title="Anexo / Plano de Aula"></i>
                     {% endif %}
+                    {% if current_user and (current_user.role == 'ADMIN' or item.schedule.dojo_id in allowed_dojo_ids) %}
                     <i class="fa-solid fa-ellipsis diario-menu" title="Editar Horário" onclick="event.stopPropagation(); openEditScheduleModal({{ item.schedule.id }}, {{ item.schedule.dojo_id }}, '{{ item.schedule.weekday }}', '{{ item.schedule.title|replace('\'', '\\\'') }}', '{{ item.schedule.start_time }}', '{{ item.schedule.end_time }}', {{ item.schedule.instructor_sensei_id or 'null' }})"></i>
+                    {% endif %}
                 </div>
             </div>
 
@@ -95,9 +100,12 @@
             <div class="diario-discipline">Aikidô - {{ item.schedule.title }}</div>
             <div class="diario-instructor">{{ item.schedule.instructor.name if item.schedule.instructor else 'Sensei RioAiki' }}</div>
 
-            <div class="diario-footer">
+            <div class="diario-footer" style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;">
                 {% if item.status == 'Realizado' %}
                     <span class="badge badge-emerald">Realizado</span>
+                    {% if item.ratio_str %}
+                        <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 600;">{{ item.ratio_str }}</span>
+                    {% endif %}
                 {% else %}
                     <span class="badge badge-cyan">Pendente</span>
                 {% endif %}
@@ -124,7 +132,7 @@
             
             <div class="form-group">
                 <label class="form-label">Data da Aula</label>
-                <input type="date" name="date" class="form-input" required value="2026-07-23">
+                <input type="date" name="date" id="modal-session-date" class="form-input" required value="{{ today_iso }}">
             </div>
 
             <div class="form-group">
@@ -281,7 +289,7 @@
             <div class="form-group">
                 <label class="form-label">Dojo</label>
                 <select name="dojo_id" id="new-schedule-dojo-select" class="form-select" required onchange="updateDefaultInstructor(this)">
-                    {% for dojo in dojos %}
+                    {% for dojo in manageable_dojos %}
                         <option value="{{ dojo.id }}" data-responsible-sensei="{{ dojo.responsible_sensei_id or '' }}">{{ dojo.name }}</option>
                     {% endfor %}
                 </select>
@@ -338,7 +346,7 @@
             <div class="form-group">
                 <label class="form-label">Dojo</label>
                 <select name="dojo_id" id="edit-schedule-dojo-id" class="form-select" required onchange="updateEditDefaultInstructor(this)">
-                    {% for dojo in dojos %}
+                    {% for dojo in manageable_dojos %}
                         <option value="{{ dojo.id }}" data-responsible-sensei="{{ dojo.responsible_sensei_id or '' }}">{{ dojo.name }}</option>
                     {% endfor %}
                 </select>
@@ -381,6 +389,9 @@
             </div>
             <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 1rem;">Salvar Alterações no Horário</button>
         </form>
+        <form id="delete-schedule-form" action="" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este horário?')" style="margin-top: 0.6rem;">
+            <button type="submit" class="btn btn-rose" style="width: 100%;"><i class="fa-solid fa-trash"></i> Excluir Horário</button>
+        </form>
     </div>
 </div>
 
@@ -388,7 +399,21 @@
 
 {% block scripts %}
 <script>
-let currentMondayDate = getMonday(new Date(2026, 6, 27));
+const INITIAL_WEEK_START = "{{ week_start_iso }}";
+
+function parseISODateLocal(isoStr) {
+    if (!isoStr || typeof isoStr !== 'string') return getMonday(new Date());
+    const parts = isoStr.split('-');
+    if (parts.length !== 3) return getMonday(new Date());
+    const y = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10) - 1;
+    const d = parseInt(parts[2], 10);
+    const dt = new Date(y, m, d);
+    dt.setHours(0, 0, 0, 0);
+    return dt;
+}
+
+let currentMondayDate = parseISODateLocal(INITIAL_WEEK_START);
 
 function getMonday(d) {
     const date = new Date(d);
@@ -428,10 +453,9 @@ function updateWeekUI() {
         dateInput.value = formatDateISO(monday);
     }
 
-    // Atualiza cabeçalhos das colunas dos dias da semana (Ex: "27 - Segunda", "28 - Terça"...)
     const dayNames = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
     const headers = document.querySelectorAll('.weekly-grid .weekday-header');
-    
+
     headers.forEach((header, index) => {
         if (index < 7) {
             const colDate = new Date(monday);
@@ -443,8 +467,9 @@ function updateWeekUI() {
 }
 
 function changeWeek(offset) {
-    currentMondayDate.setDate(currentMondayDate.getDate() + (offset * 7));
-    updateWeekUI();
+    const targetDate = new Date(currentMondayDate);
+    targetDate.setDate(targetDate.getDate() + (offset * 7));
+    window.location.href = '/schedule?week_start=' + formatDateISO(targetDate);
 }
 
 function openWeekCalendar() {
@@ -460,15 +485,9 @@ function openWeekCalendar() {
 
 function onDateSelected(val) {
     if (!val) return;
-    const parts = val.split('-');
-    if (parts.length === 3) {
-        const y = parseInt(parts[0], 10);
-        const m = parseInt(parts[1], 10) - 1;
-        const d = parseInt(parts[2], 10);
-        const pickedDate = new Date(y, m, d);
-        currentMondayDate = getMonday(pickedDate);
-        updateWeekUI();
-    }
+    const pickedDate = parseISODateLocal(val);
+    const targetMonday = getMonday(pickedDate);
+    window.location.href = '/schedule?week_start=' + formatDateISO(targetMonday);
 }
 
 function updateDefaultInstructor(dojoSelect) {
@@ -497,6 +516,10 @@ function updateEditDefaultInstructor(dojoSelect) {
 
 function openEditScheduleModal(scheduleId, dojoId, weekday, title, startTime, endTime, instructorId) {
     document.getElementById('edit-schedule-form').action = '/api/schedules/' + scheduleId + '/update';
+    const deleteForm = document.getElementById('delete-schedule-form');
+    if (deleteForm) {
+        deleteForm.action = '/api/schedules/' + scheduleId + '/delete';
+    }
     document.getElementById('edit-schedule-dojo-id').value = dojoId;
     document.getElementById('edit-schedule-weekday').value = weekday;
     document.getElementById('edit-schedule-title').value = title;
@@ -509,12 +532,7 @@ function openEditScheduleModal(scheduleId, dojoId, weekday, title, startTime, en
 }
 
 document.addEventListener('DOMContentLoaded', function() {
-    const today = new Date();
-    if (today.getFullYear() === 2026 && today.getMonth() === 7) {
-        currentMondayDate = getMonday(today);
-    } else {
-        currentMondayDate = getMonday(new Date(2026, 6, 27));
-    }
+    currentMondayDate = parseISODateLocal(INITIAL_WEEK_START);
     updateWeekUI();
 
     const dojoSelect = document.getElementById('new-schedule-dojo-select');
@@ -523,9 +541,19 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-function openSessionModal(scheduleId, title, dojoName, dojoId, attendedUserIds = []) {
+function openSessionModal(scheduleId, title, dojoName, dojoId, attendedUserIds = [], sessionDate = '') {
     document.getElementById('modal-schedule-id').value = scheduleId;
-    document.getElementById('modal-session-title').innerHTML = '<i class="fa-solid fa-clipboard-user"></i> Chamada: ' + title + ' (' + dojoName + ')';
+    const dateField = document.getElementById('modal-session-date');
+    if (dateField && sessionDate) {
+        dateField.value = sessionDate;
+    }
+
+    const titleEl = document.getElementById('modal-session-title');
+    if (titleEl) {
+        const icon = document.createElement('i');
+        icon.className = 'fa-solid fa-clipboard-user';
+        titleEl.replaceChildren(icon, document.createTextNode(' Chamada: ' + title + ' (' + dojoName + ')'));
+    }
     
     // Filter checklist: show only students belonging to this Dojo or approved guests
     const targetDojoStr = String(dojoId);

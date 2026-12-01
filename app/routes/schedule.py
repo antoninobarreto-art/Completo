@@ -1,10 +1,13 @@
 from fastapi import APIRouter, Request, Depends, Form, UploadFile, File, HTTPException
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import or_
 from typing import List
+import datetime
 import os
 import uuid
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.database import get_db
 from app.models import Dojo, User, ClassSchedule, ClassSession, Attendance, GuestApproval, Classified
@@ -20,18 +23,88 @@ templates.env.globals["system_version"] = VERSION
 MAX_IMAGE_SIZE = 5 * 1024 * 1024   # 5 MB para imagens (JPG, PNG, WEBP)
 MAX_DOC_SIZE = 10 * 1024 * 1024    # 10 MB para documentos (PDF, TXT, DOCX)
 
-from sqlalchemy import or_
+WEEKDAY_NAMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+
+
+def _get_sao_paulo_tz() -> datetime.tzinfo:
+    try:
+        return ZoneInfo("America/Sao_Paulo")
+    except ZoneInfoNotFoundError:
+        return datetime.timezone(datetime.timedelta(hours=-3))
+
+
+def _today_sao_paulo() -> datetime.date:
+    return datetime.datetime.now(_get_sao_paulo_tz()).date()
+
+
+def _resolve_week_bounds(week_start: str | None) -> tuple[datetime.date, datetime.date]:
+    ref_date = _today_sao_paulo()
+    if week_start and week_start.strip():
+        try:
+            ref_date = datetime.date.fromisoformat(week_start.strip())
+        except ValueError:
+            pass
+    monday = ref_date - datetime.timedelta(days=ref_date.weekday())
+    sunday = monday + datetime.timedelta(days=6)
+    return monday, sunday
+
+
+def _get_sensei_allowed_dojo_ids(current_user: dict, db: Session) -> set[int]:
+    """Retorna todos os IDs de dojos sob responsabilidade ou vínculo do Sensei."""
+    user_id = int(current_user.get("sub"))
+    allowed: set[int] = set()
+    jwt_dojo_id = current_user.get("dojo_id")
+    if jwt_dojo_id is not None and str(jwt_dojo_id).isdigit():
+        allowed.add(int(jwt_dojo_id))
+    db_sensei = db.query(User).filter(User.id == user_id).first()
+    if db_sensei and db_sensei.dojo_id:
+        allowed.add(db_sensei.dojo_id)
+    managed_dojos = db.query(Dojo.id).filter(Dojo.responsible_sensei_id == user_id).all()
+    for (d_id,) in managed_dojos:
+        allowed.add(d_id)
+    return allowed
+
 
 @router.get("/schedule")
-def schedule_page(request: Request, db: Session = Depends(get_db)):
+def schedule_page(request: Request, week_start: str = None, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
     if current_user and current_user.get("role") == "STUDENT":
         return RedirectResponse(url="/", status_code=303)
+
     dojos = db.query(Dojo).all()
     schedules = db.query(ClassSchedule).all()
-    sessions = db.query(ClassSession).order_by(ClassSession.id.desc()).all()
     senseis = db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN"]), User.is_sensei == True)).all()
     students = db.query(User).filter(User.role == "STUDENT", User.is_active == True).all()
+
+    today_sp = _today_sao_paulo()
+    monday, sunday = _resolve_week_bounds(week_start)
+    week_start_iso = monday.isoformat()
+    week_end_iso = sunday.isoformat()
+    prev_week_start = (monday - datetime.timedelta(days=7)).isoformat()
+    next_week_start = (monday + datetime.timedelta(days=7)).isoformat()
+    today_iso = today_sp.isoformat()
+    current_week_start_iso = (today_sp - datetime.timedelta(days=today_sp.weekday())).isoformat()
+    week_range_label = f"{monday.strftime('%d/%m/%Y')} até {sunday.strftime('%d/%m/%Y')}"
+
+    week_sessions = (
+        db.query(ClassSession)
+        .options(joinedload(ClassSession.attendances))
+        .filter(ClassSession.date >= week_start_iso, ClassSession.date <= week_end_iso)
+        .order_by(ClassSession.id.desc())
+        .all()
+    )
+
+    active_students_by_dojo: dict[int, int] = {}
+    for st in students:
+        if st.dojo_id is not None:
+            active_students_by_dojo[st.dojo_id] = active_students_by_dojo.get(st.dojo_id, 0) + 1
+
+    if current_user and current_user.get("role") == "SENSEI":
+        allowed_dojo_ids = _get_sensei_allowed_dojo_ids(current_user, db)
+        manageable_dojos = [d for d in dojos if d.id in allowed_dojo_ids]
+    else:
+        allowed_dojo_ids = {d.id for d in dojos}
+        manageable_dojos = dojos
 
     # Map color stripes per dojo ID to replicate image model
     color_map = {
@@ -42,32 +115,36 @@ def schedule_page(request: Request, db: Session = Depends(get_db)):
         5: "stripe-purple"
     }
 
-    # Structure by 7 Days of the Week
-    weekdays_config = [
-        {"code": "Segunda", "label": "20 - Segunda"},
-        {"code": "Terça", "label": "21 - Terça"},
-        {"code": "Quarta", "label": "22 - Quarta"},
-        {"code": "Quinta", "label": "23 - Quinta"},
-        {"code": "Sexta", "label": "24 - Sexta"},
-        {"code": "Sábado", "label": "25 - Sábado"},
-        {"code": "Domingo", "label": "26 - Domingo"}
-    ]
-
     weekly_columns = []
-    total_dojo_students = len(students) or 1
 
-    for day in weekdays_config:
-        day_schedules = [s for s in schedules if s.weekday == day["code"]]
+    for i, day_code in enumerate(WEEKDAY_NAMES):
+        col_date = monday + datetime.timedelta(days=i)
+        col_date_iso = col_date.isoformat()
+        col_label = f"{col_date.day:02d} - {day_code}"
+
+        day_schedules = [s for s in schedules if s.weekday == day_code]
         cards = []
         for sched in day_schedules:
-            # Check if there is a session for this schedule
-            matching_session = next((sess for sess in sessions if sess.schedule_id == sched.id), None)
-            
+            # Verifica apenas sessões ocorridas dentro da semana exibida
+            matching_session = next(
+                (sess for sess in week_sessions if sess.schedule_id == sched.id and sess.date == col_date_iso),
+                None,
+            )
+            if not matching_session:
+                matching_session = next(
+                    (sess for sess in week_sessions if sess.schedule_id == sched.id),
+                    None,
+                )
+
             if matching_session:
                 att_count = len(matching_session.attendances)
-                ratio_pct = int((att_count / max(total_dojo_students, 1)) * 100)
+                dojo_total = active_students_by_dojo.get(sched.dojo_id, 0)
+                if dojo_total > 0:
+                    ratio_pct = int((att_count / dojo_total) * 100)
+                    ratio_str = f"{att_count}/{dojo_total} ({ratio_pct}%)"
+                else:
+                    ratio_str = f"{att_count}/0 (0%)"
                 status = "Realizado"
-                ratio_str = f"{att_count}/{total_dojo_students} ({ratio_pct}%)"
             else:
                 status = "Pendente"
                 ratio_str = None
@@ -83,8 +160,9 @@ def schedule_page(request: Request, db: Session = Depends(get_db)):
             })
 
         weekly_columns.append({
-            "label": day["label"],
-            "code": day["code"],
+            "label": col_label,
+            "code": day_code,
+            "date_iso": col_date_iso,
             "cards": cards
         })
 
@@ -94,14 +172,23 @@ def schedule_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request=request, name="page3_schedule.html", context={
         "active_page": "schedule",
         "dojos": dojos,
+        "manageable_dojos": manageable_dojos,
+        "allowed_dojo_ids": allowed_dojo_ids,
         "weekly_columns": weekly_columns,
         "schedules": schedules,
-        "sessions": sessions,
+        "sessions": week_sessions,
         "senseis": senseis,
         "students": students,
+        "week_start_iso": week_start_iso,
+        "week_end_iso": week_end_iso,
+        "prev_week_start": prev_week_start,
+        "next_week_start": next_week_start,
+        "today_iso": today_iso,
+        "current_week_start_iso": current_week_start_iso,
+        "week_range_label": week_range_label,
         "pending_guests_count": pending_guests_count,
         "pending_classifieds_count": pending_classifieds_count,
-        "current_user": getattr(request.state, "user", None)
+        "current_user": current_user
     })
 
 @router.post("/api/schedules/create")
@@ -119,6 +206,15 @@ def create_schedule(
     current_user = getattr(request.state, "user", None)
     if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
         raise HTTPException(status_code=403, detail="Apenas Senseis e Administradores podem cadastrar turmas e horários.")
+
+    dojo = db.query(Dojo).filter(Dojo.id == dojo_id).first()
+    if not dojo:
+        raise HTTPException(status_code=404, detail="Dojo não encontrado.")
+
+    if current_user.get("role") == "SENSEI":
+        allowed_dojos = _get_sensei_allowed_dojo_ids(current_user, db)
+        if dojo_id not in allowed_dojos:
+            raise HTTPException(status_code=403, detail="Senseis só podem criar horários para o próprio dojo.")
 
     new_schedule = ClassSchedule(
         dojo_id=dojo_id,
@@ -150,14 +246,53 @@ def update_schedule(
         raise HTTPException(status_code=403, detail="Apenas Senseis e Administradores podem alterar horários da grade.")
 
     schedule = db.query(ClassSchedule).filter(ClassSchedule.id == schedule_id).first()
-    if schedule:
-        schedule.dojo_id = dojo_id
-        schedule.instructor_sensei_id = instructor_sensei_id
-        schedule.weekday = weekday
-        schedule.start_time = start_time
-        schedule.end_time = end_time
-        schedule.title = title
-        db.commit()
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Horário não encontrado.")
+
+    target_dojo = db.query(Dojo).filter(Dojo.id == dojo_id).first()
+    if not target_dojo:
+        raise HTTPException(status_code=404, detail="Dojo não encontrado.")
+
+    if current_user.get("role") == "SENSEI":
+        allowed_dojos = _get_sensei_allowed_dojo_ids(current_user, db)
+        if schedule.dojo_id not in allowed_dojos or dojo_id not in allowed_dojos:
+            raise HTTPException(status_code=403, detail="Senseis só podem editar horários do próprio dojo.")
+
+    schedule.dojo_id = dojo_id
+    schedule.instructor_sensei_id = instructor_sensei_id
+    schedule.weekday = weekday
+    schedule.start_time = start_time
+    schedule.end_time = end_time
+    schedule.title = title
+    db.commit()
+    return RedirectResponse(url="/schedule", status_code=303)
+
+
+@router.post("/api/schedules/{schedule_id}/delete")
+def delete_schedule(schedule_id: int, request: Request, db: Session = Depends(get_db)):
+    current_user = getattr(request.state, "user", None)
+    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
+        raise HTTPException(status_code=403, detail="Apenas Senseis e Administradores podem excluir horários da grade.")
+
+    schedule = db.query(ClassSchedule).filter(ClassSchedule.id == schedule_id).first()
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Horário não encontrado.")
+
+    if current_user.get("role") == "SENSEI":
+        allowed_dojos = _get_sensei_allowed_dojo_ids(current_user, db)
+        if schedule.dojo_id not in allowed_dojos:
+            raise HTTPException(status_code=403, detail="Senseis só podem excluir horários do próprio dojo.")
+
+    # Preserva sessões históricas desvinculando schedule_id antes de remover o horário
+    db.query(ClassSession).filter(ClassSession.schedule_id == schedule_id).update(
+        {ClassSession.schedule_id: None}, synchronize_session=False
+    )
+    db.query(ClassSchedule).filter(ClassSchedule.id == schedule_id).delete(synchronize_session=False)
+    db.commit()
+
+    accept_header = request.headers.get("accept", "")
+    if "application/json" in accept_header or request.headers.get("x-requested-with") == "XMLHttpRequest":
+        return JSONResponse({"status": "success", "message": "Horário excluído com sucesso!"})
     return RedirectResponse(url="/schedule", status_code=303)
 
 @router.post("/api/sessions/create-with-attendance")
@@ -250,7 +385,15 @@ async def create_session_attendance(
                 st.ready_for_exam = True
 
     db.commit()
-    return RedirectResponse(url="/schedule", status_code=303)
+    redirect_url = "/schedule"
+    if date and date.strip():
+        try:
+            sess_date = datetime.date.fromisoformat(date.strip())
+            sess_monday = sess_date - datetime.timedelta(days=sess_date.weekday())
+            redirect_url = f"/schedule?week_start={sess_monday.isoformat()}"
+        except ValueError:
+            pass
+    return RedirectResponse(url=redirect_url, status_code=303)
 
 @router.post("/api/guest-approvals/create")
 def create_guest_approval(

@@ -2,12 +2,17 @@ from fastapi import APIRouter, Request, Depends, Form, File, UploadFile, HTTPExc
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import or_, func
+from sqlalchemy.exc import IntegrityError
 import os
 import uuid
 
 from app.database import get_db
-from app.models import Dojo, User, GuestApproval, Classified, Attendance, ClassSession, ClassSchedule
+from app.models import (
+    Dojo, User, GuestApproval, Classified, Attendance,
+    ClassSession, ClassSchedule, FinancialTransaction,
+    Event, EventPresence, EventTask
+)
 from app.security.auth import hash_password
 from app.utils import format_date_br, validate_image_upload, decode_and_validate_image, get_required_attendances
 from app.version import VERSION
@@ -114,6 +119,14 @@ async def create_user(
     if current_user.get("role") == "SENSEI" and role != "STUDENT":
         raise HTTPException(status_code=403, detail="Senseis só podem cadastrar Alunos.")
 
+    clean_email = (email or "").strip()
+    if not clean_email:
+        return JSONResponse({"error": "E-mail é obrigatório."}, status_code=400)
+
+    existing_user = db.query(User).filter(func.lower(User.email) == clean_email.lower()).first()
+    if existing_user:
+        return JSONResponse({"error": "Este e-mail já está cadastrado para outro usuário."}, status_code=400)
+
     parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else None
     parsed_supervisor_id = int(supervisor_sensei_id) if supervisor_sensei_id and str(supervisor_sensei_id).isdigit() else None
 
@@ -158,7 +171,7 @@ async def create_user(
 
     new_user = User(
         name=name,
-        email=email,
+        email=clean_email,
         role=role,
         belt_rank=belt_rank,
         dojo_id=parsed_dojo_id,
@@ -177,8 +190,12 @@ async def create_user(
         lgpd_consent=parsed_lgpd,
         photo_url=final_photo_url
     )
-    db.add(new_user)
-    db.commit()
+    try:
+        db.add(new_user)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return JSONResponse({"error": "Este e-mail já está cadastrado para outro usuário."}, status_code=400)
     return RedirectResponse(url="/management", status_code=303)
 
 @router.post("/api/dojos/create")
@@ -332,6 +349,18 @@ def delete_dojo(dojo_id: int, request: Request, db: Session = Depends(get_db)):
         if dojo.responsible_sensei_id != current_id:
             return JSONResponse({"error": "Acesso negado. Você só pode excluir o seu próprio Dojo."}, status_code=403)
 
+    fin_count = db.query(FinancialTransaction).filter(FinancialTransaction.dojo_id == dojo_id).count()
+    if fin_count > 0:
+        return JSONResponse(
+            {
+                "error": (
+                    f"Não é possível excluir este dojo pois existem {fin_count} lançamento(s) financeiro(s) "
+                    "vinculado(s) no histórico. Reatribua ou remova os lançamentos antes de excluir o dojo."
+                )
+            },
+            status_code=400,
+        )
+
     try:
         # 1. Desvincular membros do dojo antes da exclusão
         db.query(User).filter(User.dojo_id == dojo_id).update({User.dojo_id: None}, synchronize_session=False)
@@ -341,27 +370,34 @@ def delete_dojo(dojo_id: int, request: Request, db: Session = Depends(get_db)):
             (GuestApproval.target_dojo_id == dojo_id) | (GuestApproval.origin_dojo_id == dojo_id)
         ).delete(synchronize_session=False)
 
-        # 3. Limpar horários de aulas e sessões associadas ao dojo
-        schedules = db.query(ClassSchedule).filter(ClassSchedule.dojo_id == dojo_id).all()
-        sched_ids = [s.id for s in schedules]
+        # 3. Limpar presenças, sessões (com ou sem schedule_id) e horários ligados ao dojo
+        sched_ids = [row[0] for row in db.query(ClassSchedule.id).filter(ClassSchedule.dojo_id == dojo_id).all()]
         if sched_ids:
-            sessions = db.query(ClassSession).filter(ClassSession.schedule_id.in_(sched_ids)).all()
-            sess_ids = [s.id for s in sessions]
-            if sess_ids:
-                db.query(Attendance).filter(Attendance.session_id.in_(sess_ids)).delete(synchronize_session=False)
-                db.query(ClassSession).filter(ClassSession.id.in_(sess_ids)).delete(synchronize_session=False)
+            sess_rows = db.query(ClassSession.id).filter(
+                (ClassSession.dojo_id == dojo_id) | (ClassSession.schedule_id.in_(sched_ids))
+            ).all()
+        else:
+            sess_rows = db.query(ClassSession.id).filter(ClassSession.dojo_id == dojo_id).all()
+        sess_ids = [row[0] for row in sess_rows]
+
+        if sess_ids:
+            db.query(Attendance).filter(Attendance.session_id.in_(sess_ids)).delete(synchronize_session=False)
+            db.query(ClassSession).filter(ClassSession.id.in_(sess_ids)).delete(synchronize_session=False)
+
+        if sched_ids:
             db.query(ClassSchedule).filter(ClassSchedule.id.in_(sched_ids)).delete(synchronize_session=False)
 
-        db.query(ClassSession).filter(ClassSession.dojo_id == dojo_id).delete(synchronize_session=False)
-
         # 4. Deletar o dojo com segurança
-        db.delete(dojo)
+        db.query(Dojo).filter(Dojo.id == dojo_id).delete(synchronize_session=False)
         db.commit()
         return JSONResponse({"status": "success", "message": "Dojo excluído com sucesso!"})
 
-    except Exception as err:
+    except IntegrityError:
         db.rollback()
-        return JSONResponse({"error": f"Erro ao excluir dojo: {str(err)}"}, status_code=500)
+        return JSONResponse(
+            {"error": "Não foi possível excluir o dojo devido a vínculos ativos no banco de dados."},
+            status_code=400,
+        )
 
 
 
@@ -459,17 +495,20 @@ async def update_user(
         req_att = get_required_attendances(belt_rank or target_user.belt_rank)
         final_ready_for_exam = parsed_ready or ((parsed_attendances or 0) >= req_att)
 
-    if email and email.strip():
-        existing_email_user = db.query(User).filter(User.email == email.strip(), User.id != user_id).first()
-        if existing_email_user:
-            return JSONResponse({"error": "Este e-mail já está sendo utilizado por outro usuário."}, status_code=400)
+    clean_email = (email or "").strip()
+    if not clean_email:
+        return JSONResponse({"error": "E-mail é obrigatório."}, status_code=400)
+
+    existing_email_user = db.query(User).filter(func.lower(User.email) == clean_email.lower(), User.id != user_id).first()
+    if existing_email_user:
+        return JSONResponse({"error": "Este e-mail já está sendo utilizado por outro usuário."}, status_code=400)
 
     # Redefinição de Senha por ADMIN ou Sensei Responsável
     if new_password and new_password.strip():
         target_user.password_hash = hash_password(new_password.strip())
 
     target_user.name = name
-    target_user.email = email
+    target_user.email = clean_email
     target_user.role = role
     target_user.belt_rank = belt_rank
     target_user.dojo_id = parsed_dojo_id
@@ -516,7 +555,11 @@ async def update_user(
     elif photo_url and photo_url.strip():
         target_user.photo_url = photo_url.strip()
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return JSONResponse({"error": "Este e-mail já está sendo utilizado por outro usuário."}, status_code=400)
     return RedirectResponse(url="/management", status_code=303)
 
 @router.post("/api/users/{user_id}/delete")
@@ -536,13 +579,44 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     if not can_manage_student(current_user, target_user, db):
         return JSONResponse({"error": "Acesso negado para excluir este usuário."}, status_code=403)
 
+    fin_count = db.query(FinancialTransaction).filter(FinancialTransaction.user_id == user_id).count()
+    if fin_count > 0:
+        return JSONResponse(
+            {
+                "error": (
+                    f"Não é possível excluir este usuário pois existem {fin_count} lançamento(s) financeiro(s) "
+                    "vinculado(s) no histórico. Inative o usuário ou regularize os lançamentos antes de excluir."
+                )
+            },
+            status_code=400,
+        )
 
-    # Desvincular como supervisor de outros alunos e como sensei responsável de dojos
-    db.query(User).filter(User.supervisor_sensei_id == user_id).update({User.supervisor_sensei_id: None}, synchronize_session=False)
-    db.query(Dojo).filter(Dojo.responsible_sensei_id == user_id).update({Dojo.responsible_sensei_id: None}, synchronize_session=False)
+    try:
+        # 1. Desvincular FKs anuláveis apontando para este usuário
+        db.query(User).filter(User.supervisor_sensei_id == user_id).update({User.supervisor_sensei_id: None}, synchronize_session=False)
+        db.query(Dojo).filter(Dojo.responsible_sensei_id == user_id).update({Dojo.responsible_sensei_id: None}, synchronize_session=False)
+        db.query(ClassSchedule).filter(ClassSchedule.instructor_sensei_id == user_id).update({ClassSchedule.instructor_sensei_id: None}, synchronize_session=False)
+        db.query(ClassSession).filter(ClassSession.instructor_sensei_id == user_id).update({ClassSession.instructor_sensei_id: None}, synchronize_session=False)
+        db.query(Event).filter(Event.main_sensei_id == user_id).update({Event.main_sensei_id: None}, synchronize_session=False)
+        db.query(EventTask).filter(EventTask.assigned_user_id == user_id).update({EventTask.assigned_user_id: None}, synchronize_session=False)
 
-    db.delete(target_user)
-    db.commit()
+        # 2. Remover registros dependentes com FK obrigatória (NOT NULL)
+        db.query(Attendance).filter(Attendance.user_id == user_id).delete(synchronize_session=False)
+        db.query(Classified).filter(Classified.author_id == user_id).delete(synchronize_session=False)
+        db.query(EventPresence).filter(EventPresence.user_id == user_id).delete(synchronize_session=False)
+        db.query(GuestApproval).filter(
+            (GuestApproval.student_id == user_id) | (GuestApproval.sensei_id == user_id)
+        ).delete(synchronize_session=False)
+
+        # 3. Excluir o usuário em segurança
+        db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return JSONResponse(
+            {"error": "Não foi possível excluir o usuário devido a vínculos ativos no banco de dados."},
+            status_code=400,
+        )
 
     accept_header = request.headers.get("accept", "")
     if "application/json" in accept_header or request.headers.get("x-requested-with") == "XMLHttpRequest":

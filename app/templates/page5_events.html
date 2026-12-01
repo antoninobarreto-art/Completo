@@ -157,7 +157,8 @@
                                 name: '{{ (ep.name or "")|replace("'", "\\'") }}',
                                 dojo: '{{ (ep.dojo or "")|replace("'", "\\'") }}',
                                 association: '{{ (ep.association or "")|replace("'", "\\'") }}',
-                                belt_rank: '{{ (ep.belt_rank or "")|replace("'", "\\'") }}'
+                                belt_rank: '{{ (ep.belt_rank or "")|replace("'", "\\'") }}',
+                                is_present: {{ 'true' if ep.is_present else 'false' }}
                             }{% if not loop.last %},{% endif %}
                             {% endfor %}
                         ]
@@ -476,6 +477,7 @@
 
             <!-- BOX DE LISTA DE INSCRITOS E CONFIRMAÇÃO DE PRESENÇA NO EDITAR EVENTO -->
             <div class="form-group edit-event-presences-box" style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); padding: 1.1rem; border-radius: var(--radius-md); margin-bottom: 1.2rem;">
+                <input type="hidden" name="presences_submitted" value="1">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.8rem;">
                     <label class="form-label" style="color: var(--accent-emerald); font-weight: 700; margin: 0; display: flex; align-items: center; gap: 0.5rem;">
                         <i class="fa-solid fa-user-check"></i> Lista de Inscritos & Confirmação de Presença:
@@ -600,7 +602,7 @@ function filterEvents() {
     });
 }
 
-function addEventTaskRow(btn, desc = '', due = '', assignedId = '') {
+function addEventTaskRow(btn, desc = '', due = '', assignedId = '', taskId = '') {
     const modal = btn.closest('.modal-content');
     if (!modal) return;
     const container = modal.querySelector('.event-tasks-container');
@@ -617,6 +619,7 @@ function addEventTaskRow(btn, desc = '', due = '', assignedId = '') {
     row.className = 'task-input-row';
     row.style.cssText = 'display: grid; grid-template-columns: 2fr 1.3fr 1.3fr 40px; gap: 0.5rem; align-items: center;';
     row.innerHTML = `
+        <input type="hidden" name="task_ids" value="${escapeHtml(taskId)}">
         <input type="text" name="task_descriptions" class="form-input" placeholder="Descrição (ex: Reservar Tatames)" value="${escapeHtml(desc)}">
         <select name="task_assigned_ids" class="form-select" style="font-size: 0.8rem;">${optionsHtml}</select>
         <input type="datetime-local" name="task_dates" class="form-input" value="${escapeHtml(due)}">
@@ -625,7 +628,7 @@ function addEventTaskRow(btn, desc = '', due = '', assignedId = '') {
     container.appendChild(row);
 }
 
-function addExternalParticipantRow(btn, name = '', dojo = '', assoc = '', rank = '') {
+function addExternalParticipantRow(btn, name = '', dojo = '', assoc = '', rank = '', extId = '') {
     const modal = btn.closest('.modal-content');
     if (!modal) return;
     const container = modal.querySelector('.external-participants-container');
@@ -635,6 +638,7 @@ function addExternalParticipantRow(btn, name = '', dojo = '', assoc = '', rank =
     row.className = 'external-input-row';
     row.style.cssText = 'display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr 40px; gap: 0.5rem; align-items: center;';
     row.innerHTML = `
+        <input type="hidden" name="external_ids" value="${escapeHtml(extId)}">
         <input type="text" name="external_names" class="form-input" placeholder="Nome Completo" value="${escapeHtml(name)}">
         <input type="text" name="external_dojos" class="form-input" placeholder="Dojo de Origem" value="${escapeHtml(dojo)}">
         <input type="text" name="external_associations" class="form-input" placeholder="Associação" value="${escapeHtml(assoc)}">
@@ -747,7 +751,7 @@ function openEditEventModal(event) {
         if (event.tasks && event.tasks.length > 0) {
             const addBtn = modal.querySelector('[onclick*="addEventTaskRow"]');
             event.tasks.forEach(t => {
-                addEventTaskRow(addBtn, t.description, t.due_date || '', t.assigned_user_id || '');
+                addEventTaskRow(addBtn, t.description, t.due_date || '', t.assigned_user_id || '', t.id || '');
             });
         }
     }
@@ -759,7 +763,7 @@ function openEditEventModal(event) {
         if (event.external_participants && event.external_participants.length > 0) {
             const addExtBtn = modal.querySelector('[onclick*="addExternalParticipantRow"]');
             event.external_participants.forEach(ep => {
-                addExternalParticipantRow(addExtBtn, ep.name || '', ep.dojo || '', ep.association || '', ep.belt_rank || '');
+                addExternalParticipantRow(addExtBtn, ep.name || '', ep.dojo || '', ep.association || '', ep.belt_rank || '', ep.id || '');
             });
         }
     }
@@ -819,7 +823,7 @@ function openEditEventModal(event) {
                         </div>
                     </div>
                     <label style="font-size: 0.8rem; color: white; display: flex; align-items: center; gap: 0.45rem; cursor: pointer; margin: 0; user-select: none;">
-                        <input type="checkbox" name="present_external_ids" value="${escapeHtml(ep.id)}" checked style="cursor: pointer; accent-color: #c084fc; width: 16px; height: 16px;">
+                        <input type="checkbox" name="present_external_ids" value="${escapeHtml(ep.id)}" ${ep.is_present ? 'checked' : ''} style="cursor: pointer; accent-color: #c084fc; width: 16px; height: 16px;">
                         <span style="font-weight: 600; color: #c084fc;">Presença Confirmada</span>
                     </label>
                 `;

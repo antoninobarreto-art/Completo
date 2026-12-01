@@ -5,6 +5,13 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.5.1] - 01/12/2026
+
+### Adicionado
+- **Governança de Git e Rotina de Versionamento (`AGENTS.md`)**: Documentadas as regras obrigatórias de fluxo de trabalho em branches (`fix/...`, `feature/...`), proteção contra commit de arquivos sensíveis e o procedimento padronizado da Rotina de Versionamento (`patch`, `minor`, `major`).
+
+---
+
 ## [2.5.0] - 2026-12-01
 
 ### Adicionado

@@ -2,12 +2,12 @@
 DOJOCHO - Módulo de Controle de Versão e Informações de Release
 """
 
-VERSION = "2.5.0"
+VERSION = "2.5.1"
 RELEASE_DATE = "2026-12-01"
-RELEASE_NAME = "Hardening de Seguranca P0, Financeiro, Agenda Dinamica e Deploy Seguro"
+RELEASE_NAME = "Regras de Fluxo Git e Rotina de Versionamento no AGENTS.md"
 SYSTEM_NAME = "DOJOCHO - Sistema de Gerenciamento de Dojos de Aikido"
 ORGANIZATION = "Grupo RioAiki"
-MIN_DB_VERSION = "2.5.0"
+MIN_DB_VERSION = "2.5.1"
 
 DB_SCHEMA_VERSION = 1  # Versão numérica do esquema no SQLite (PRAGMA user_version)
 

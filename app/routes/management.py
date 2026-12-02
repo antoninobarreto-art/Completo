@@ -13,6 +13,7 @@ from app.models import (
     ClassSession, ClassSchedule, FinancialTransaction,
     Event, EventPresence, EventTask
 )
+from app.routes.financial import get_sensei_allowed_dojo_ids
 from app.security.auth import hash_password
 from app.utils import format_date_br, validate_image_upload, decode_and_validate_image, get_required_attendances
 from app.version import VERSION
@@ -67,6 +68,26 @@ def management_page(request: Request, db: Session = Depends(get_db)):
     pending_guests_count = db.query(GuestApproval).filter(GuestApproval.status == "PENDING").count()
     pending_classifieds_count = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").count()
 
+    # LGPD (Art. 11): dados de saude so sao entregues ao navegador para ADMIN, para o proprio
+    # usuario e para Senseis responsaveis pelo aluno (mesma regra de can_manage_student).
+    if is_admin(current_user):
+        def can_view_health(target) -> bool:
+            return True
+    else:
+        cur_id = int(current_user.get("sub"))
+        sensei_db = db.query(User).filter(User.id == cur_id).first()
+        own_dojo_id = sensei_db.dojo_id if sensei_db else None
+        managed_ids = {d.id for d in dojos if d.responsible_sensei_id == cur_id}
+
+        def can_view_health(target) -> bool:
+            if target.id == cur_id:
+                return True
+            if target.role != "STUDENT":
+                return False
+            if target.supervisor_sensei_id == cur_id:
+                return True
+            return bool(target.dojo_id and (target.dojo_id == own_dojo_id or target.dojo_id in managed_ids))
+
     active_students_count = sum(1 for s in students if s.is_active)
     inactive_students_count = sum(1 for s in students if not s.is_active)
     active_senseis_count = sum(1 for s in senseis if s.is_active)
@@ -84,7 +105,8 @@ def management_page(request: Request, db: Session = Depends(get_db)):
         "inactive_senseis_count": inactive_senseis_count,
         "pending_guests_count": pending_guests_count,
         "pending_classifieds_count": pending_classifieds_count,
-        "current_user": current_user
+        "current_user": current_user,
+        "can_view_health": can_view_health
     })
 
 @router.post("/api/users/create")
@@ -129,6 +151,11 @@ async def create_user(
 
     parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else None
     parsed_supervisor_id = int(supervisor_sensei_id) if supervisor_sensei_id and str(supervisor_sensei_id).isdigit() else None
+
+    # Sensei so cadastra alunos nos proprios dojos (isolamento entre dojos)
+    if current_user.get("role") == "SENSEI" and parsed_dojo_id is not None:
+        if parsed_dojo_id not in get_sensei_allowed_dojo_ids(current_user, db):
+            raise HTTPException(status_code=403, detail="Senseis só podem cadastrar alunos nos seus próprios dojos.")
 
     if parsed_dojo_id and not parsed_supervisor_id:
         target_dojo = db.query(Dojo).filter(Dojo.id == parsed_dojo_id).first()
@@ -466,6 +493,9 @@ async def update_user(
     parsed_lgpd = str(lgpd_consent).lower() in ["true", "on", "1"]
 
     if current_role not in ("ADMIN", "SENSEI"):
+        # Tentativa explícita de escalação de privilégio (ex.: STUDENT enviando role=ADMIN) -> 403
+        if role != target_user.role:
+            raise HTTPException(status_code=403, detail="Acesso negado. Você não pode alterar o seu perfil de acesso.")
         # STUDENT (ou qualquer perfil não privilegiado) não pode alterar campos administrativos/graduação/presenças
         role = target_user.role
         belt_rank = target_user.belt_rank
@@ -477,6 +507,10 @@ async def update_user(
     else:
         parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else target_user.dojo_id
         parsed_supervisor_id = int(supervisor_sensei_id) if supervisor_sensei_id and str(supervisor_sensei_id).isdigit() else target_user.supervisor_sensei_id
+        # Sensei não pode mover aluno para um dojo fora do seu escopo
+        if current_role == "SENSEI" and parsed_dojo_id != target_user.dojo_id and parsed_dojo_id is not None:
+            if parsed_dojo_id not in get_sensei_allowed_dojo_ids(current_user, db):
+                return JSONResponse({"error": "Acesso negado. Você só pode vincular alunos aos seus próprios dojos."}, status_code=403)
         if parsed_dojo_id and not parsed_supervisor_id:
             target_dojo = db.query(Dojo).filter(Dojo.id == parsed_dojo_id).first()
             if target_dojo and target_dojo.responsible_sensei_id:
@@ -662,6 +696,13 @@ async def approve_user_exam(
     target_user = db.query(User).filter(User.id == user_id).first()
     if not target_user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+
+    if current_user.get("role") != "ADMIN":
+        # Sensei não aprova o próprio exame nem de alunos fora do seu escopo (dojo/supervisão)
+        if str(current_user.get("sub")) == str(target_user.id):
+            raise HTTPException(status_code=403, detail="Você não pode aprovar o seu próprio exame.")
+        if not can_manage_student(current_user, target_user, db):
+            raise HTTPException(status_code=403, detail="Acesso negado. O aluno não pertence aos seus dojos.")
 
     old_rank = target_user.belt_rank
     new_rank = get_next_belt_rank(old_rank)

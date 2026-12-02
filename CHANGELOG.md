@@ -5,6 +5,19 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.5.2] - 02/12/2026
+
+### Adicionado
+- **Bateria Completa de Testes de Auditoria (`tests/test_auditoria_completa.py` e `pytest.ini`)**: Adicionados 92 casos de teste automatizados em banco SQLite temporário isolado cobrindo segurança, RBAC, isolamento entre dojos, financeiro, agenda dinâmica, CRUD sem erro 500 e produção/Git; `pytest.ini` configurado para isolar a coleta em `tests/`.
+- **Relatório de Validação (`RelatorioTestes02122026.md`)**: Registrado o resultado integral da suíte (114/114 testes aprovados).
+
+### Corrigido
+- **Hardening RBAC e Isolamento por Dojo (`app/routes/management.py` e `app/routes/schedule.py`)**: Bloqueio explícito (HTTP `403`) em tentativas de escalação de `role` por `STUDENT` em `update_user()`, restrição de criação/movimentação de alunos e aprovação de exames por `SENSEI` aos seus próprios dojos, e bloqueio de registro de chamada em horários de outro dojo em `create_session_attendance()`.
+- **Proteção LGPD de Dados Médicos (`app/routes/management.py` e `app/templates/page2_management.html`)**: Aplicado `can_view_health()` para ocultar dados clínicos e contatos de emergência no HTML de gestão fora do escopo autorizado (`ADMIN`, próprio usuário ou `SENSEI` responsável).
+- **Subprocesso em Testes (`tests/test_version.py`)**: Adicionado `stdin=subprocess.DEVNULL` em `test_bump_version_script_dry_run()` para evitar falha `WinError 50` no Windows.
+
+---
+
 ## [2.5.1] - 01/12/2026
 
 ### Adicionado

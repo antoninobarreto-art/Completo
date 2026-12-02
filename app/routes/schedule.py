@@ -316,6 +316,9 @@ async def create_session_attendance(
     if not schedule:
         return RedirectResponse(url="/schedule", status_code=303)
 
+    if current_user.get("role") == "SENSEI" and schedule.dojo_id not in _get_sensei_allowed_dojo_ids(current_user, db):
+        raise HTTPException(status_code=403, detail="Acesso negado. Você só pode registrar aulas nos horários dos seus dojos.")
+
     upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads", "sessions")
     os.makedirs(upload_dir, exist_ok=True)
 

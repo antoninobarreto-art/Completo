@@ -44,7 +44,8 @@ def test_api_version_endpoint():
 
 def test_bump_version_script_dry_run():
     cmd = [sys.executable, "scripts/bump_version.py", "--type", "patch", "--dry-run"]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    # stdin=DEVNULL evita herdar o handle de stdin do pytest (falha WinError 50 em ambientes restritos)
+    result = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     assert result.returncode == 0
     assert "[DRY-RUN]" in result.stdout
     assert "Iniciando Bump" in result.stdout

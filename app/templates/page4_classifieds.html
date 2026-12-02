@@ -33,9 +33,9 @@
         </select>
     </div>
     <!-- DROPDOWN QUANTIDADE DE COLUNAS (1, 2, 3, 4, 5) -->
-    <div class="filter-group" style="max-width: 200px;">
+    <div class="filter-group" style="min-width: 225px; flex: 0 0 auto;">
         <span class="filter-label"><i class="fa-solid fa-table-columns"></i> Colunas:</span>
-        <select class="form-select" onchange="changeGridColumns('grid-classifieds', this)">
+        <select class="form-select" style="min-width: 135px; width: auto;" onchange="changeGridColumns('grid-classifieds', this)">
             <option value="1">1 Coluna</option>
             <option value="2">2 Colunas</option>
             <option value="3" selected>3 Colunas</option>
@@ -45,31 +45,74 @@
     </div>
 </div>
 
-<!-- SEÇÃO: MEUS ANÚNCIOS (Acompanhamento de Status e Motivo de Reprovação) -->
-{% if my_classifieds %}
-<div style="margin-bottom: 2rem; background: var(--bg-card); border: 1px solid var(--border-color); padding: 1.25rem; border-radius: var(--radius-md);">
-    <h3 style="color: white; font-size: 1.1rem; margin-bottom: 0.8rem; display: flex; align-items: center; gap: 0.5rem;">
-        <i class="fa-solid fa-box-archive" style="color: var(--accent-cyan);"></i> Meus Anúncios ({{ my_classifieds|length }})
+<!-- SEÇÃO: MEUS ANÚNCIOS EM ANÁLISE (Aguardando Aprovação do Sensei) -->
+{% if my_pending_classifieds %}
+<div style="margin-bottom: 2rem; background: rgba(245, 158, 11, 0.06); border: 1px solid rgba(245, 158, 11, 0.45); padding: 1.25rem; border-radius: var(--radius-md);">
+    <h3 style="color: var(--accent-amber); font-size: 1.1rem; margin-bottom: 0.8rem; display: flex; align-items: center; gap: 0.5rem;">
+        <i class="fa-solid fa-clock"></i> Meus Anúncios em Análise ({{ my_pending_classifieds|length }})
     </h3>
     <div class="grid-3" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem;">
-        {% for item in my_classifieds %}
-        <div class="card" style="padding: 1rem; border-left: 4px solid {% if item.status == 'APPROVED' %}var(--accent-emerald){% elif item.status == 'REJECTED' %}var(--accent-rose){% else %}var(--accent-amber){% endif %};">
+        {% for item in my_pending_classifieds %}
+        <div class="card" style="padding: 1rem; border-left: 4px solid var(--accent-amber);">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.5rem;">
+                <strong style="color: white; font-size: 0.95rem;">{{ item.title }}</strong>
+                <span class="badge badge-amber"><i class="fa-solid fa-clock"></i> Aguardando Aprovação</span>
+            </div>
+            <div style="display: flex; gap: 0.8rem; margin-bottom: 0.7rem;">
+                <img src="{{ item.photo_url or 'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=400' }}" style="width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-sm); flex-shrink: 0;">
+                <div style="flex: 1;">
+                    <div style="display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center;">
+                        <span class="badge badge-primary" style="font-size: 0.7rem;">{{ item.category }}</span>
+                        <span class="badge badge-cyan" style="font-size: 0.75rem;">R$ {{ "%.2f"|format(item.price) }}</span>
+                    </div>
+                    <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 0.4rem; white-space: pre-line;">{{ item.description }}</p>
+                </div>
+            </div>
+            <div style="display: flex; gap: 0.4rem;">
+                <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="openEditClassifiedModal({
+                    id: {{ item.id }},
+                    title: '{{ item.title|replace("'", "\\'") }}',
+                    category: '{{ item.category|replace("'", "\\'") }}',
+                    price: {{ item.price or 0.0 }},
+                    description: '{{ item.description|replace("'", "\\'") }}',
+                    photo_url: '{{ item.photo_url or '' }}'
+                })">
+                    <i class="fa-solid fa-pen-to-square"></i> Editar Anúncio
+                </button>
+                <form action="/api/classifieds/{{ item.id }}/delete" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este anúncio?')">
+                    <button type="submit" class="btn btn-rose btn-sm"><i class="fa-solid fa-trash"></i></button>
+                </form>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<!-- SEÇÃO: MEUS ANÚNCIOS (Publicados e Reprovados) -->
+{% set my_other_classifieds = my_classifieds | rejectattr('status', 'equalto', 'PENDING_SENSEI') | list %}
+{% if my_other_classifieds %}
+<div style="margin-bottom: 2rem; background: var(--bg-card); border: 1px solid var(--border-color); padding: 1.25rem; border-radius: var(--radius-md);">
+    <h3 style="color: white; font-size: 1.1rem; margin-bottom: 0.8rem; display: flex; align-items: center; gap: 0.5rem;">
+        <i class="fa-solid fa-box-archive" style="color: var(--accent-cyan);"></i> Meus Anúncios ({{ my_other_classifieds|length }})
+    </h3>
+    <div class="grid-3" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem;">
+        {% for item in my_other_classifieds %}
+        <div class="card" style="padding: 1rem; border-left: 4px solid {% if item.status == 'APPROVED' %}var(--accent-emerald){% else %}var(--accent-rose){% endif %};">
             <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
                 <strong style="color: white; font-size: 0.95rem;">{{ item.title }}</strong>
                 {% if item.status == 'APPROVED' %}
                     <span class="badge badge-emerald"><i class="fa-solid fa-circle-check"></i> Publicado</span>
-                {% elif item.status == 'REJECTED' %}
-                    <span class="badge badge-rose"><i class="fa-solid fa-circle-xmark"></i> Reprovado</span>
                 {% else %}
-                    <span class="badge badge-amber"><i class="fa-solid fa-clock"></i> Aguardando Sensei</span>
+                    <span class="badge badge-rose"><i class="fa-solid fa-circle-xmark"></i> Reprovado</span>
                 {% endif %}
             </div>
 
             <div style="display: flex; gap: 0.8rem; margin-bottom: 0.6rem;">
-                <img src="{{ item.photo_url or 'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=400' }}" style="width: 60px; height: 60px; object-fit: cover; border-radius: var(--radius-sm);">
-                <div>
+                <img src="{{ item.photo_url or 'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=400' }}" style="width: 60px; height: 60px; object-fit: cover; border-radius: var(--radius-sm); flex-shrink: 0;">
+                <div style="flex: 1;">
                     <span class="badge badge-cyan" style="font-size: 0.75rem;">R$ {{ "%.2f"|format(item.price) }}</span>
-                    <p style="font-size: 0.8rem; color: var(--text-dim); margin-top: 0.3rem;">{{ item.description|truncate(70) }}</p>
+                    <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.3rem; white-space: pre-line;">{{ item.description }}</p>
                 </div>
             </div>
 
@@ -141,24 +184,27 @@
     <div class="card filterable-item" data-category="{{ item.category }}">
         <div style="position: relative; margin-bottom: 1rem;">
             <img src="{{ item.photo_url or 'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=400' }}" style="width: 100%; height: 180px; object-fit: cover; border-radius: var(--radius-sm);">
-            <span class="badge badge-emerald" style="position: absolute; top: 10px; right: 10px; font-size: 0.85rem; padding: 0.3rem 0.7rem; font-weight: 800;">
+            <span style="position: absolute; top: 10px; right: 10px; background: rgba(15, 23, 42, 0.92); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.55); font-size: 0.85rem; padding: 0.35rem 0.75rem; font-weight: 800; border-radius: 999px; box-shadow: 0 4px 10px rgba(0,0,0,0.4);">
                 R$ {{ "%.2f"|format(item.price) }}
             </span>
         </div>
 
         <span class="badge badge-primary" style="margin-bottom: 0.4rem;">{{ item.category }}</span>
         <h3 style="font-size: 1.15rem; color: white; margin: 0.3rem 0;">{{ item.title }}</h3>
-        <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1.2rem; min-height: 40px;">
-            {{ item.description }}
-        </p>
+        <p style="font-size: 0.9rem; color: var(--text-main); line-height: 1.5; margin-bottom: 1.2rem; min-height: 40px; white-space: pre-line;">{{ item.description }}</p>
 
         <div style="display: flex; flex-direction: column; gap: 0.6rem; background: var(--bg-surface); padding: 0.75rem; border-radius: var(--radius-sm); border-top: 1px solid var(--border-color);">
             <div style="display: flex; align-items: center; justify-content: space-between;">
                 <div style="display: flex; align-items: center; gap: 0.6rem;">
-                    <img src="{{ item.author.photo_url or 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100' }}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover;">
+                    {% if item.author.photo_url and item.author.photo_url.strip() %}
+                    <img src="{{ item.author.photo_url }}" alt="{{ item.author.name }}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                    <div style="display: none; width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #0284C7, #38BDF8); color: #FFF; font-weight: 700; font-size: 0.75rem; align-items: center; justify-content: center; flex-shrink: 0;">{{ (item.author.name or 'US')[:2]|upper }}</div>
+                    {% else %}
+                    <div style="display: flex; width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #0284C7, #38BDF8); color: #FFF; font-weight: 700; font-size: 0.75rem; align-items: center; justify-content: center; flex-shrink: 0;">{{ (item.author.name or 'US')[:2]|upper }}</div>
+                    {% endif %}
                     <div>
                         <strong style="font-size: 0.85rem; color: white;">{{ item.author.name }}</strong>
-                        <div style="font-size: 0.75rem; color: var(--text-dim);">{{ item.author.dojo.name if item.author.dojo else '' }}</div>
+                        <div style="font-size: 0.75rem; color: var(--text-dim);">{{ item.author.dojo.name if item.author.dojo else 'Grupo RioAiki' }}</div>
                     </div>
                 </div>
                 <a href="tel:{{ item.author.phone }}" class="btn btn-emerald btn-sm">

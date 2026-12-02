@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, Depends, Form, UploadFile, File, HTTPException
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 import os
 import uuid
 from app.database import get_db
@@ -18,26 +18,55 @@ MAX_IMAGE_SIZE = 5 * 1024 * 1024
 @router.get("/classifieds")
 def classifieds_page(request: Request, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
-    
-    classifieds = db.query(Classified).filter(Classified.status == "APPROVED").all()
-    pending_classifieds = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").all()
-    
+    user_role = current_user.get("role") if current_user else None
+
+    classifieds = (
+        db.query(Classified)
+        .options(joinedload(Classified.author).joinedload(User.dojo))
+        .filter(Classified.status == "APPROVED")
+        .order_by(Classified.id.desc())
+        .all()
+    )
+
+    if user_role in ("ADMIN", "SENSEI"):
+        pending_classifieds = (
+            db.query(Classified)
+            .options(joinedload(Classified.author).joinedload(User.dojo))
+            .filter(Classified.status == "PENDING_SENSEI")
+            .order_by(Classified.id.desc())
+            .all()
+        )
+        pending_classifieds_count = len(pending_classifieds)
+        pending_guests_count = db.query(GuestApproval).filter(GuestApproval.status == "PENDING").count()
+    else:
+        pending_classifieds = []
+        pending_classifieds_count = 0
+        pending_guests_count = 0
+
     my_classifieds = []
+    my_pending_classifieds = []
     if current_user:
         user_id = int(current_user.get("sub"))
-        my_classifieds = db.query(Classified).filter(Classified.author_id == user_id).all()
+        my_classifieds = (
+            db.query(Classified)
+            .options(joinedload(Classified.author).joinedload(User.dojo))
+            .filter(Classified.author_id == user_id)
+            .order_by(Classified.id.desc())
+            .all()
+        )
+        my_pending_classifieds = [c for c in my_classifieds if c.status == "PENDING_SENSEI"]
 
     users = db.query(User).all()
-    pending_guests_count = db.query(GuestApproval).filter(GuestApproval.status == "PENDING").count()
 
     return templates.TemplateResponse(request=request, name="page4_classifieds.html", context={
         "active_page": "classifieds",
         "classifieds": classifieds,
         "pending_classifieds": pending_classifieds,
         "my_classifieds": my_classifieds,
+        "my_pending_classifieds": my_pending_classifieds,
         "users": users,
         "pending_guests_count": pending_guests_count,
-        "pending_classifieds_count": len(pending_classifieds),
+        "pending_classifieds_count": pending_classifieds_count,
         "current_user": current_user
     })
 

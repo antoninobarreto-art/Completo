@@ -10,7 +10,7 @@ import uuid
 from app.database import get_db
 from app.models import (
     Dojo, User, GuestApproval, Classified, Attendance,
-    ClassSession, ClassSchedule, FinancialTransaction,
+    ClassSession, ClassSessionExternalGuest, ClassSchedule, FinancialTransaction,
     Event, EventPresence, EventTask
 )
 from app.routes.financial import get_sensei_allowed_dojo_ids
@@ -409,6 +409,7 @@ def delete_dojo(dojo_id: int, request: Request, db: Session = Depends(get_db)):
 
         if sess_ids:
             db.query(Attendance).filter(Attendance.session_id.in_(sess_ids)).delete(synchronize_session=False)
+            db.query(ClassSessionExternalGuest).filter(ClassSessionExternalGuest.session_id.in_(sess_ids)).delete(synchronize_session=False)
             db.query(ClassSession).filter(ClassSession.id.in_(sess_ids)).delete(synchronize_session=False)
 
         if sched_ids:

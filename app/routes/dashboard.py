@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Request, Depends
 from fastapi.templating import Jinja2Templates
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 import os
 import re
 import datetime
@@ -8,7 +8,8 @@ import datetime
 from app.database import get_db
 from app.models import Dojo, User, GuestApproval, Classified, Event
 
-from app.utils import get_required_attendances
+from app.utils import format_date_br, get_required_attendances
+from app.routes.management import get_next_belt_rank
 from app.version import VERSION
 from app.models import ClassSession, Attendance
 from sqlalchemy import func
@@ -16,7 +17,34 @@ from sqlalchemy import func
 router = APIRouter()
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates"))
 templates.env.filters["req_attendances"] = get_required_attendances
+templates.env.filters["date_br"] = format_date_br
 templates.env.globals["system_version"] = VERSION
+
+
+def _extract_birth_day_month(birth_date: str | None) -> tuple[int, int] | None:
+    """Extrai (dia, mes) de birth_date aceitando formatos DD/MM/YYYY, YYYY-MM-DD, DD/MM e DD-MM-YYYY."""
+    if not birth_date:
+        return None
+    raw = str(birth_date).strip()
+    if not raw or raw.lower() == "none":
+        return None
+    date_part = raw.replace("T", " ").split(" ")[0]
+    if "/" in date_part:
+        parts = date_part.split("/")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            day, month = int(parts[0]), int(parts[1])
+            if 1 <= month <= 12 and 1 <= day <= 31:
+                return day, month
+    elif "-" in date_part:
+        parts = date_part.split("-")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            if len(parts[0]) == 4:
+                month, day = int(parts[1]), int(parts[2])
+            else:
+                day, month = int(parts[0]), int(parts[1])
+            if 1 <= month <= 12 and 1 <= day <= 31:
+                return day, month
+    return None
 
 @router.get("/api/dashboard/chart-data")
 def get_chart_data(start_date: str = None, end_date: str = None, dojo_id: int = None, db: Session = Depends(get_db)):
@@ -111,12 +139,56 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
     active_students_count = db.query(User).filter(User.role == "STUDENT", User.is_active == True).count()
     inactive_students_count = db.query(User).filter(User.role == "STUDENT", User.is_active == False).count()
     
+    student_evolution = None
+    student_attendance_history = []
+
     if is_student and user_id:
         # Para ALUNOS: filtra apenas as suas próprias informações
         ready_for_exam = db.query(User).filter(User.id == user_id, User.ready_for_exam == True, User.is_active == True).all()
         pending_guests = db.query(GuestApproval).filter(GuestApproval.student_id == user_id, GuestApproval.status == "PENDING").all()
         pending_classifieds = db.query(Classified).filter(Classified.author_id == user_id, Classified.status == "PENDING_SENSEI").all()
-        student_obj = db.query(User).filter(User.id == user_id).first()
+        student_obj = db.query(User).options(joinedload(User.dojo)).filter(User.id == user_id).first()
+
+        if student_obj:
+            att_rows = (
+                db.query(Attendance)
+                .join(ClassSession, Attendance.session_id == ClassSession.id)
+                .options(
+                    joinedload(Attendance.session).joinedload(ClassSession.dojo),
+                    joinedload(Attendance.session).joinedload(ClassSession.schedule),
+                )
+                .filter(Attendance.user_id == user_id)
+                .order_by(ClassSession.date.desc(), Attendance.id.desc())
+                .all()
+            )
+            for att in att_rows:
+                sess = att.session
+                if not sess:
+                    continue
+                is_inter_dojo = bool(
+                    att.is_guest or (student_obj.dojo_id is not None and sess.dojo_id != student_obj.dojo_id)
+                )
+                student_attendance_history.append({
+                    "date": sess.date,
+                    "schedule_title": sess.schedule.title if sess.schedule else "Treino Regular",
+                    "dojo_name": sess.dojo.name if sess.dojo else "RioAiki Dojo",
+                    "is_inter_dojo": is_inter_dojo,
+                    "notes": (sess.notes or "").strip(),
+                })
+
+            current_rank = student_obj.belt_rank or "Mukyu"
+            req_att = get_required_attendances(current_rank)
+            total_att = max(student_obj.total_attendances or 0, len(att_rows))
+            progress_pct = min(100, int((total_att / req_att) * 100)) if req_att > 0 else 100
+            is_ready = bool(student_obj.ready_for_exam) or (total_att >= req_att)
+            student_evolution = {
+                "current_rank": current_rank,
+                "next_rank": get_next_belt_rank(current_rank),
+                "total_attendances": total_att,
+                "req_attendances": req_att,
+                "progress_pct": progress_pct,
+                "ready_for_exam": is_ready,
+            }
     else:
         # Para SENSEI e ADMIN: visão gerencial completa
         ready_for_exam = db.query(User).filter(User.ready_for_exam == True, User.is_active == True).all()
@@ -219,19 +291,25 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
 
     events = db.query(Event).all()
 
-    # Aniversariantes do mês
-    mes_atual = datetime.date.today().strftime('%m')
-    aniversariantes = (
+    # Aniversariantes do mês (todos os membros ativos: alunos, senseis e administradores, ordenados pelo dia)
+    mes_atual_num = datetime.date.today().month
+    active_users_with_birth = (
         db.query(User)
+        .options(joinedload(User.dojo))
         .filter(
             User.birth_date.isnot(None),
             User.birth_date != "",
-            User.birth_date.like(f"%/{mes_atual}/%"),
-            User.is_active == True
+            User.is_active == True,
         )
-        .order_by(User.birth_date)
         .all()
     )
+    birthday_entries = []
+    for member in active_users_with_birth:
+        parsed_dm = _extract_birth_day_month(member.birth_date)
+        if parsed_dm and parsed_dm[1] == mes_atual_num:
+            birthday_entries.append((parsed_dm[0], (member.name or "").lower(), member))
+    birthday_entries.sort(key=lambda item: (item[0], item[1]))
+    aniversariantes = [item[2] for item in birthday_entries]
 
     chart_data = {
         "labels": ["Março", "Abril", "Maio", "Junho", "Julho", "Agosto"],
@@ -252,6 +330,8 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
         "dojos": dojos,
         "belt_colors_list": belt_colors_list,
         "student_obj": student_obj,
+        "student_evolution": student_evolution,
+        "student_attendance_history": student_attendance_history,
         "aniversariantes": aniversariantes,
         "current_user": getattr(request.state, "user", None),
         "chart_data": chart_data

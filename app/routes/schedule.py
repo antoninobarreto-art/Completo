@@ -10,7 +10,7 @@ import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.database import get_db
-from app.models import Dojo, User, ClassSchedule, ClassSession, Attendance, GuestApproval, Classified
+from app.models import Dojo, User, ClassSchedule, ClassSession, ClassSessionExternalGuest, Attendance, GuestApproval, Classified
 from app.utils import format_date_br, validate_image_upload, validate_doc_upload, get_required_attendances
 from app.version import VERSION
 
@@ -88,7 +88,7 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
 
     week_sessions = (
         db.query(ClassSession)
-        .options(joinedload(ClassSession.attendances))
+        .options(joinedload(ClassSession.attendances), joinedload(ClassSession.external_guests))
         .filter(ClassSession.date >= week_start_iso, ClassSession.date <= week_end_iso)
         .order_by(ClassSession.id.desc())
         .all()
@@ -116,6 +116,7 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
     }
 
     weekly_columns = []
+    sessions_modal_data: dict[str, dict] = {}
 
     for i, day_code in enumerate(WEEKDAY_NAMES):
         col_date = monday + datetime.timedelta(days=i)
@@ -137,7 +138,7 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
                 )
 
             if matching_session:
-                att_count = len(matching_session.attendances)
+                att_count = len(matching_session.attendances) + len(matching_session.external_guests)
                 dojo_total = active_students_by_dojo.get(sched.dojo_id, 0)
                 if dojo_total > 0:
                     ratio_pct = int((att_count / dojo_total) * 100)
@@ -145,6 +146,18 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
                 else:
                     ratio_str = f"{att_count}/0 (0%)"
                 status = "Realizado"
+                sessions_modal_data[str(sched.id)] = {
+                    "session_id": matching_session.id,
+                    "date": matching_session.date,
+                    "notes": matching_session.notes or "",
+                    "photo_url": matching_session.photo_url or "",
+                    "document_url": matching_session.document_url or "",
+                    "attended_user_ids": [att.user_id for att in matching_session.attendances],
+                    "external_guests": [
+                        {"id": eg.id, "name": eg.name}
+                        for eg in sorted(matching_session.external_guests, key=lambda x: x.id)
+                    ],
+                }
             else:
                 status = "Pendente"
                 ratio_str = None
@@ -177,6 +190,7 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
         "weekly_columns": weekly_columns,
         "schedules": schedules,
         "sessions": week_sessions,
+        "sessions_modal_data": sessions_modal_data,
         "senseis": senseis,
         "students": students,
         "week_start_iso": week_start_iso,
@@ -295,15 +309,41 @@ def delete_schedule(schedule_id: int, request: Request, db: Session = Depends(ge
         return JSONResponse({"status": "success", "message": "Horário excluído com sucesso!"})
     return RedirectResponse(url="/schedule", status_code=303)
 
+def _remove_session_file_if_unused(file_url: str | None, column_attr, current_session_id: int, upload_dir: str, db: Session) -> None:
+    """Remove arquivo de sessão em static/uploads/sessions se não estiver referenciado por outra sessão."""
+    if not file_url or not file_url.startswith("/static/uploads/sessions/"):
+        return
+    in_other_session = (
+        db.query(ClassSession.id)
+        .filter(column_attr == file_url, ClassSession.id != current_session_id)
+        .first()
+    )
+    if in_other_session:
+        return
+    filename = os.path.basename(file_url)
+    candidate = os.path.realpath(os.path.join(upload_dir, filename))
+    base_dir = os.path.realpath(upload_dir)
+    if candidate.startswith(base_dir + os.sep) and os.path.isfile(candidate):
+        try:
+            os.remove(candidate)
+        except OSError:
+            pass
+
+
 @router.post("/api/sessions/create-with-attendance")
 async def create_session_attendance(
     request: Request,
     schedule_id: int = Form(...),
+    session_id: str = Form(None),
     date: str = Form(...),
     notes: str = Form(None),
     student_ids: List[int] = Form([]),
-    single_class_guest_student_id: int = Form(None),
+    single_class_guest_student_id: str = Form(None),
     single_class_guest_name: str = Form(None),
+    external_guests_submitted: str = Form(None),
+    keep_external_guest_ids: List[int] = Form([]),
+    remove_photo: str = Form("0"),
+    remove_document: str = Form("0"),
     photo_file: UploadFile = File(None),
     doc_file: UploadFile = File(None),
     db: Session = Depends(get_db)
@@ -322,8 +362,8 @@ async def create_session_attendance(
     upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads", "sessions")
     os.makedirs(upload_dir, exist_ok=True)
 
-    photo_url = None
-    document_url = None
+    new_photo_url = None
+    new_doc_url = None
 
     # Processing Photo Upload (Max 5MB)
     if photo_file and photo_file.filename:
@@ -334,7 +374,7 @@ async def create_session_attendance(
             file_path = os.path.join(upload_dir, unique_filename)
             with open(file_path, "wb") as f:
                 f.write(content)
-            photo_url = f"/static/uploads/sessions/{unique_filename}"
+            new_photo_url = f"/static/uploads/sessions/{unique_filename}"
 
     # Processing Document Upload (Max 10MB)
     if doc_file and doc_file.filename:
@@ -345,47 +385,134 @@ async def create_session_attendance(
             file_path = os.path.join(upload_dir, unique_filename)
             with open(file_path, "wb") as f:
                 f.write(content)
-            document_url = f"/static/uploads/sessions/{unique_filename}"
+            new_doc_url = f"/static/uploads/sessions/{unique_filename}"
 
-    # If single class guest student selected from dropdown -> include in student_ids
-    if single_class_guest_student_id and single_class_guest_student_id not in student_ids:
-        student_ids.append(single_class_guest_student_id)
-
-    # Process Aluno Avulso por Texto Livre
-    if single_class_guest_name and single_class_guest_name.strip():
-        guest_str = f"[Aluno Somente Esta Aula: {single_class_guest_name.strip()}]"
-        notes = f"{notes}\n{guest_str}" if notes else guest_str
-
-    session = ClassSession(
-        schedule_id=schedule.id,
-        dojo_id=schedule.dojo_id,
-        date=date,
-        instructor_sensei_id=schedule.instructor_sensei_id,
-        notes=notes,
-        photo_url=photo_url,
-        document_url=document_url
+    parsed_guest_student_id = (
+        int(single_class_guest_student_id.strip())
+        if single_class_guest_student_id and str(single_class_guest_student_id).strip().isdigit()
+        else None
     )
-    db.add(session)
-    db.commit()
 
-    # Process attendance for selected students
-    for st_id in student_ids:
+    target_student_ids = list(dict.fromkeys(student_ids))
+    if parsed_guest_student_id and parsed_guest_student_id not in target_student_ids:
+        target_student_ids.append(parsed_guest_student_id)
+
+    clean_notes = notes.strip() if notes and notes.strip() else None
+
+    parsed_session_id = (
+        int(session_id.strip())
+        if session_id and str(session_id).strip().isdigit()
+        else None
+    )
+
+    session = None
+    if parsed_session_id:
+        session = (
+            db.query(ClassSession)
+            .filter(ClassSession.id == parsed_session_id, ClassSession.schedule_id == schedule.id)
+            .first()
+        )
+    if not session:
+        session = (
+            db.query(ClassSession)
+            .filter(ClassSession.schedule_id == schedule.id, ClassSession.date == date)
+            .order_by(ClassSession.id.desc())
+            .first()
+        )
+
+    is_editing = session is not None
+    wants_remove_photo = str(remove_photo).strip().lower() in ("1", "true", "on", "yes")
+    wants_remove_doc = str(remove_document).strip().lower() in ("1", "true", "on", "yes")
+
+    if is_editing:
+        session.date = date
+        session.notes = clean_notes
+        if new_photo_url is not None:
+            old_photo = session.photo_url
+            session.photo_url = new_photo_url
+            if old_photo and old_photo != new_photo_url:
+                _remove_session_file_if_unused(old_photo, ClassSession.photo_url, session.id, upload_dir, db)
+        elif wants_remove_photo and session.photo_url:
+            old_photo = session.photo_url
+            session.photo_url = None
+            _remove_session_file_if_unused(old_photo, ClassSession.photo_url, session.id, upload_dir, db)
+
+        if new_doc_url is not None:
+            old_doc = session.document_url
+            session.document_url = new_doc_url
+            if old_doc and old_doc != new_doc_url:
+                _remove_session_file_if_unused(old_doc, ClassSession.document_url, session.id, upload_dir, db)
+        elif wants_remove_doc and session.document_url:
+            old_doc = session.document_url
+            session.document_url = None
+            _remove_session_file_if_unused(old_doc, ClassSession.document_url, session.id, upload_dir, db)
+        db.flush()
+    else:
+        session = ClassSession(
+            schedule_id=schedule.id,
+            dojo_id=schedule.dojo_id,
+            date=date,
+            instructor_sensei_id=schedule.instructor_sensei_id,
+            notes=clean_notes,
+            photo_url=new_photo_url,
+            document_url=new_doc_url,
+        )
+        db.add(session)
+        db.flush()
+
+    # Reconciliar presenças de alunos cadastrados sem duplicar contagem em edições
+    existing_att_by_uid = {
+        a.user_id: a
+        for a in db.query(Attendance).filter(Attendance.session_id == session.id).all()
+    }
+    target_uid_set = set(target_student_ids)
+
+    for uid, att in existing_att_by_uid.items():
+        if uid not in target_uid_set:
+            st = db.query(User).filter(User.id == uid).first()
+            if st and (st.total_attendances or 0) > 0:
+                st.total_attendances -= 1
+            db.delete(att)
+
+    for st_id in target_student_ids:
+        if st_id in existing_att_by_uid:
+            continue
         st = db.query(User).filter(User.id == st_id).first()
         if st:
-            is_guest = (st.dojo_id != schedule.dojo_id) or (st_id == single_class_guest_student_id)
+            is_guest = (st.dojo_id != schedule.dojo_id) or (st_id == parsed_guest_student_id)
             att = Attendance(
                 session_id=session.id,
                 user_id=st.id,
                 is_guest=is_guest,
-                guest_approved=True
+                guest_approved=True,
             )
             db.add(att)
-            # Increment total attendances for student evolution tracking!
-            st.total_attendances += 1
-            # Check if student is ready for exam based on their belt rank requirements
+            st.total_attendances = (st.total_attendances or 0) + 1
             req_att = get_required_attendances(st.belt_rank)
             if st.total_attendances >= req_att:
                 st.ready_for_exam = True
+
+    # Reconciliar visitantes externos (sem cadastro no sistema)
+    if is_editing and external_guests_submitted == "1":
+        keep_set = set(keep_external_guest_ids)
+        existing_guests = db.query(ClassSessionExternalGuest).filter(
+            ClassSessionExternalGuest.session_id == session.id
+        ).all()
+        for eg in existing_guests:
+            if eg.id not in keep_set:
+                db.delete(eg)
+        db.flush()
+
+    if single_class_guest_name and single_class_guest_name.strip():
+        clean_guest_name = single_class_guest_name.strip()
+        existing_names = {
+            eg.name.strip().lower()
+            for eg in db.query(ClassSessionExternalGuest).filter(
+                ClassSessionExternalGuest.session_id == session.id
+            ).all()
+        }
+        if clean_guest_name.lower() not in existing_names:
+            db.add(ClassSessionExternalGuest(session_id=session.id, name=clean_guest_name))
 
     db.commit()
     redirect_url = "/schedule"

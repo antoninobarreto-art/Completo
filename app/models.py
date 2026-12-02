@@ -108,6 +108,18 @@ class ClassSession(Base):
     dojo = relationship("Dojo", back_populates="sessions")
     instructor = relationship("User", foreign_keys=[instructor_sensei_id])
     attendances = relationship("Attendance", back_populates="session", cascade="all, delete-orphan")
+    external_guests = relationship("ClassSessionExternalGuest", back_populates="session", cascade="all, delete-orphan")
+
+
+class ClassSessionExternalGuest(Base):
+    __tablename__ = "class_session_external_guests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(Integer, ForeignKey("class_sessions.id"), index=True, nullable=False)
+    name = Column(String, nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+
+    session = relationship("ClassSession", back_populates="external_guests")
 
 
 class Attendance(Base):

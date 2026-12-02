@@ -6,7 +6,11 @@
 <div class="page-header">
     <div>
         <h1 class="page-title"><i class="fa-solid fa-house-chimney-crack" style="color: var(--primary);"></i> Painel Geral RioAiki</h1>
+        {% if current_user and current_user.role == 'STUDENT' %}
+        <p class="page-subtitle">Acompanhe sua evolução, graduação, frequência nos treinos e eventos do grupo.</p>
+        {% else %}
         <p class="page-subtitle">Acompanhamento consolidado do grupo, alunos aptos a exame, alertas de aprovação e eventos.</p>
+        {% endif %}
     </div>
     <div style="display: flex; gap: 0.5rem;">
         <span class="badge badge-primary"><i class="fa-solid fa-shield-halved"></i> DOJOCHO Ativo</span>
@@ -35,7 +39,7 @@
     <a href="#aptos-exame" class="stat-card clickable emerald" title="Ver Meus Treinos Acumulados & Status">
         <div class="stat-icon" style="color: var(--accent-emerald);"><i class="fa-solid fa-award"></i></div>
         <div>
-            <div class="stat-value">{{ student_obj.total_attendances if student_obj else 0 }}</div>
+            <div class="stat-value">{{ student_evolution.total_attendances if student_evolution else (student_obj.total_attendances if student_obj else 0) }}</div>
             <div class="stat-label">Treinos Acumulados <i class="fa-solid fa-arrow-down" style="font-size: 0.75rem; margin-left: 0.2rem; opacity: 0.6;"></i></div>
         </div>
     </a>
@@ -44,7 +48,7 @@
         <div class="stat-icon" style="color: var(--accent-amber);"><i class="fa-solid fa-certificate"></i></div>
         <div>
             <div class="stat-value" style="font-size: 1.1rem; font-weight: 700;">
-                {% if student_obj and student_obj.ready_for_exam %}Apto a Exame{% else %}Em Evolução{% endif %}
+                {% if (student_evolution and student_evolution.ready_for_exam) or (student_obj and student_obj.ready_for_exam) %}Apto a Exame{% else %}Em Evolução{% endif %}
             </div>
             <div class="stat-label">Status de Graduação <i class="fa-solid fa-arrow-down" style="font-size: 0.75rem; margin-left: 0.2rem; opacity: 0.6;"></i></div>
         </div>
@@ -219,7 +223,95 @@
         </div>
         {% endif %}
 
-        <!-- SECTION 2: ALUNOS APTOS A EXAME DE GRADUAÇÃO -->
+        <!-- SECTION 2: VISÃO DO ALUNO (MINHA EVOLUÇÃO) OU GERENCIAL (APTOS A EXAME) -->
+        {% if current_user and current_user.role == 'STUDENT' %}
+        <div class="card" id="aptos-exame" style="scroll-margin-top: 100px;">
+            <div class="card-header">
+                <h3 class="card-title"><i class="fa-solid fa-award" style="color: var(--accent-emerald);"></i> Minha Evolução & Histórico de Aulas</h3>
+                {% if student_evolution and student_evolution.ready_for_exam %}
+                    <span class="badge badge-emerald"><i class="fa-solid fa-circle-check"></i> Apto / Autorizado para Exame</span>
+                {% else %}
+                    <span class="badge badge-cyan"><i class="fa-solid fa-seedling"></i> Em Evolução</span>
+                {% endif %}
+            </div>
+
+            {% if student_evolution %}
+            <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 1rem 1.15rem; margin-bottom: 1.25rem;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.9rem; margin-bottom: 0.9rem;">
+                    <div>
+                        <div style="font-size: 0.72rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">Graduação Atual</div>
+                        <div style="font-size: 1rem; font-weight: 700; color: var(--text-main); margin-top: 0.15rem;">{{ student_evolution.current_rank }}</div>
+                    </div>
+                    <div>
+                        <div style="font-size: 0.72rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">Próxima Graduação</div>
+                        <div style="font-size: 1rem; font-weight: 700; color: var(--accent-cyan); margin-top: 0.15rem;">{{ student_evolution.next_rank }}</div>
+                    </div>
+                    <div>
+                        <div style="font-size: 0.72rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">Treinos / Meta Mínima</div>
+                        <div style="font-size: 1rem; font-weight: 700; color: var(--accent-emerald); margin-top: 0.15rem;">
+                            {{ student_evolution.total_attendances }} / {{ student_evolution.req_attendances }} treinos
+                        </div>
+                    </div>
+                    <div>
+                        <div style="font-size: 0.72rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">Status Atual</div>
+                        <div style="font-size: 0.95rem; font-weight: 700; color: {% if student_evolution.ready_for_exam %}var(--accent-emerald){% else %}var(--accent-amber){% endif %}; margin-top: 0.15rem;">
+                            {% if student_evolution.ready_for_exam %}Apto / Autorizado para Exame{% else %}Em Evolução{% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.35rem;">
+                        <span>Progresso para o próximo exame</span>
+                        <strong>{{ student_evolution.progress_pct }}%</strong>
+                    </div>
+                    <div style="width: 100%; height: 9px; background: rgba(148, 163, 184, 0.18); border-radius: 999px; overflow: hidden;">
+                        <div style="width: {{ student_evolution.progress_pct }}%; height: 100%; background: linear-gradient(90deg, #06B6D4, #10B981); border-radius: 999px;"></div>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+
+            <h4 style="font-size: 0.95rem; color: var(--text-main); margin-bottom: 0.75rem;">
+                <i class="fa-solid fa-clock-rotate-left" style="color: var(--accent-cyan);"></i> Histórico de Aulas Frequentadas
+            </h4>
+
+            {% if student_attendance_history %}
+            <div class="table-responsive" style="max-height: 290px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: var(--radius-sm);">
+                <table class="custom-table" style="margin: 0;">
+                    <thead style="position: sticky; top: 0; z-index: 2; background: var(--bg-surface);">
+                        <tr>
+                            <th>DATA DA AULA</th>
+                            <th>TIPO DE TREINO</th>
+                            <th>DOJO</th>
+                            <th>OBSERVAÇÕES / FOCO</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in student_attendance_history %}
+                        <tr>
+                            <td style="white-space: nowrap; font-weight: 600;">{{ item.date|date_br }}</td>
+                            <td>{{ item.schedule_title }}</td>
+                            <td>
+                                {{ item.dojo_name }}
+                                {% if item.is_inter_dojo %}
+                                    <span class="badge badge-amber" style="margin-left: 0.35rem; font-size: 0.7rem;">Inter-Dojo</span>
+                                {% endif %}
+                            </td>
+                            <td style="color: var(--text-muted); font-size: 0.85rem;">{{ item.notes if item.notes else '—' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div style="text-align: center; color: var(--text-muted); padding: 1.75rem 1rem; background: var(--bg-surface); border: 1px dashed var(--border-color); border-radius: var(--radius-md);">
+                <i class="fa-solid fa-calendar-check" style="font-size: 1.5rem; margin-bottom: 0.5rem; display: block; color: var(--accent-cyan);"></i>
+                Nenhuma aula registrada ainda. Suas presenças aparecerão aqui após o registro pelo Sensei.
+            </div>
+            {% endif %}
+        </div>
+        {% else %}
         <div class="card" id="aptos-exame" style="scroll-margin-top: 100px;">
             <div class="card-header">
                 <h3 class="card-title"><i class="fa-solid fa-award" style="color: var(--accent-emerald);"></i> Alunos Autorizados & Aptos a Prestar Exame</h3>
@@ -275,6 +367,7 @@
                 </table>
             </div>
         </div>
+        {% endif %}
 
         <!-- SUB-GRID 2 COLUNAS: GRADUAÇÕES & ANIVERSARIANTES -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; align-items: start;">
@@ -352,11 +445,17 @@
                             <div style="flex: 1;">
                                 <div style="font-weight: 600; color: var(--text-main); font-size: 0.95rem;">{{ user.name }}</div>
                                 <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.15rem;">
-                                    {{ user.belt_rank }} · {{ user.dojo.name if user.dojo else 'Sem Dojo' }}
+                                    {% if user.role == 'ADMIN' %}
+                                        Administrador · {{ user.belt_rank or 'Sem Graduação' }} · {{ user.dojo.name if user.dojo else 'Grupo RioAiki' }}
+                                    {% elif user.role == 'SENSEI' or user.is_sensei %}
+                                        Sensei · {{ user.belt_rank or 'Sem Graduação' }} · {{ user.dojo.name if user.dojo else 'Grupo RioAiki' }}
+                                    {% else %}
+                                        {{ user.belt_rank or 'Sem Graduação' }} · {{ user.dojo.name if user.dojo else 'Sem Dojo' }}
+                                    {% endif %}
                                 </div>
                             </div>
                             <div style="font-size: 0.8rem; color: #38BDF8; font-weight: 600; white-space: nowrap; display: flex; align-items: center; gap: 0.4rem; background: rgba(56, 189, 248, 0.12); padding: 0.35rem 0.65rem; border-radius: 20px; border: 1px solid rgba(56, 189, 248, 0.25);">
-                                <i class="fa-solid fa-cake-candles" style="font-size: 0.75rem;"></i> {{ user.birth_date }}
+                                <i class="fa-solid fa-cake-candles" style="font-size: 0.75rem;"></i> {{ user.birth_date|date_br }}
                             </div>
                         </div>
                         {% endfor %}
@@ -375,6 +474,7 @@
     <!-- RIGHT COLUMN -->
     <div style="display: flex; flex-direction: column; gap: 2rem;">
 
+        {% if not current_user or current_user.role != 'STUDENT' %}
         <!-- NOVO: GRÁFICO DE FLUXO DE ALUNOS ATIVOS -->
         <div class="card" style="padding: 1.5rem; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
@@ -419,6 +519,7 @@
                 <canvas id="activeStudentsChart"></canvas>
             </div>
         </div>
+        {% endif %}
         
         <!-- UPCOMING EVENTS CARD -->
         <div class="card">
@@ -538,6 +639,9 @@ let currentBeltData = { rank: '', color: '', req: '', syllabus: '' };
 let myChart = null;
 
 function loadChartData() {
+    const canvas = document.getElementById('activeStudentsChart');
+    if (!canvas) return;
+
     const dojoId = document.getElementById('chart-dojo-filter').value;
     const startDate = document.getElementById('chart-start-month').value;
     const endDate = document.getElementById('chart-end-month').value;
@@ -661,6 +765,7 @@ function loadChartData() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    if (!document.getElementById('activeStudentsChart')) return;
     // Set default months
     const today = new Date();
     let endMonth = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');

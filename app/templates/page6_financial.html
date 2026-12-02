@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 
 {% block title %}
-    {% if active_view == 'dojo' %}
+    {% if current_user and current_user.role == 'STUDENT' %}
+        🥋 DOJOCHO - Minha Mensalidade & Histórico Financeiro
+    {% elif active_view == 'dojo' %}
         🥋 DOJOCHO - Gestão Financeira do Dojo
     {% else %}
         🥋 DOJOCHO - Informações Financeiras dos Alunos
@@ -13,14 +15,18 @@
 <div class="page-header">
     <div>
         <h1 class="page-title">
-            {% if active_view == 'dojo' %}
+            {% if current_user and current_user.role == 'STUDENT' %}
+                <i class="fa-solid fa-wallet" style="color: var(--accent-cyan);"></i> Minha Mensalidade & Histórico Financeiro
+            {% elif active_view == 'dojo' %}
                 <i class="fa-solid fa-building-columns" style="color: var(--accent-cyan);"></i> Gestão Financeira & Balanço do Dojo
             {% else %}
                 <i class="fa-solid fa-user-graduate" style="color: var(--accent-cyan);"></i> Informações Financeiras dos Alunos
             {% endif %}
         </h1>
         <p class="page-subtitle">
-            {% if active_view == 'dojo' %}
+            {% if current_user and current_user.role == 'STUDENT' %}
+                Acompanhe sua situação financeira, mensalidades e taxas de exames.
+            {% elif active_view == 'dojo' %}
                 Controle de custos operacionais, aluguéis de tatame, compras de equipamentos e fluxo de caixa por dojo.
             {% else %}
                 Gestão individual de mensalidades, inadimplência, taxas de exames e histórico financeiro dos alunos.

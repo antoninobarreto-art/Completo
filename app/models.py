@@ -100,6 +100,7 @@ class ClassSession(Base):
     date = Column(String, nullable=False)  # YYYY-MM-DD
     instructor_sensei_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     notes = Column(Text, nullable=True)
+    status = Column(String, nullable=False, default="REALIZADO")  # PENDENTE, REALIZADO, CANCELADO
     photo_url = Column(String, nullable=True)      # Foto da aula/treino
     document_url = Column(String, nullable=True)   # Plano de aula / Documento PDF/TXT
     created_at = Column(DateTime, default=utc_now)

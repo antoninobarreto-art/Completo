@@ -337,7 +337,12 @@
                         {% for student in ready_for_exam %}
                         <tr>
                             <td style="display: flex; align-items: center; gap: 0.75rem;">
-                                <img src="{{ student.photo_url or 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100' }}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover;">
+                                {% if student.photo_url and student.photo_url.strip() %}
+                                <img src="{{ student.photo_url }}" alt="{{ student.name }}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                                <div style="display: none; width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #3b82f6, #6366f1); color: #ffffff; font-weight: 700; font-size: 0.78rem; align-items: center; justify-content: center; flex-shrink: 0;">{{ (student.name or 'AL')[:2]|upper }}</div>
+                                {% else %}
+                                <div style="display: flex; width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #3b82f6, #6366f1); color: #ffffff; font-weight: 700; font-size: 0.78rem; align-items: center; justify-content: center; flex-shrink: 0;">{{ (student.name or 'AL')[:2]|upper }}</div>
+                                {% endif %}
                                 <div>
                                     <strong>{{ student.name }}</strong>
                                     <br><small style="color: var(--text-muted);">{{ student.email }} · {{ student.dojo.name if student.dojo else 'Não atribuído' }}</small>
@@ -939,7 +944,11 @@ function closeBeltModal(event) {
 }
 
 async function approveStudentExam(userId, userName) {
-    if (!confirm(`Deseja confirmar a aprovação no exame do aluno(a) ${userName}?`)) {
+    const confirmed = await dojochoConfirm(`Deseja confirmar a aprovação no exame do aluno(a) ${userName}?`, {
+        variant: 'emerald',
+        confirmText: 'Confirmar Aprovação'
+    });
+    if (!confirmed) {
         return;
     }
     try {
@@ -951,14 +960,14 @@ async function approveStudentExam(userId, userName) {
         });
         const data = await response.json();
         if (response.ok && data.success) {
-            alert(data.message || 'Aluno aprovado com sucesso!');
+            await dojochoAlert(data.message || 'Aluno aprovado com sucesso!');
             window.location.href = '/';
         } else {
-            alert(data.detail || data.message || 'Erro ao aprovar exame.');
+            dojochoAlert(data.detail || data.message || 'Erro ao aprovar exame.');
         }
     } catch (err) {
         console.error(err);
-        alert('Erro de conexão ao servidor.');
+        dojochoAlert('Erro de conexão ao servidor.');
     }
 }
 </script>

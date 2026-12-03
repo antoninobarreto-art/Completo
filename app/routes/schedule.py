@@ -24,6 +24,7 @@ MAX_IMAGE_SIZE = 5 * 1024 * 1024   # 5 MB para imagens (JPG, PNG, WEBP)
 MAX_DOC_SIZE = 10 * 1024 * 1024    # 10 MB para documentos (PDF, TXT, DOCX)
 
 WEEKDAY_NAMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+ALLOWED_SESSION_STATUSES = {"PENDENTE", "REALIZADO", "CANCELADO"}
 
 
 def _get_sao_paulo_tz() -> datetime.tzinfo:
@@ -138,25 +139,38 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
                 )
 
             if matching_session:
-                att_count = len(matching_session.attendances) + len(matching_session.external_guests)
-                dojo_total = active_students_by_dojo.get(sched.dojo_id, 0)
-                if dojo_total > 0:
-                    ratio_pct = int((att_count / dojo_total) * 100)
-                    ratio_str = f"{att_count}/{dojo_total} ({ratio_pct}%)"
+                sess_status = (matching_session.status or "REALIZADO").strip().upper()
+                if sess_status not in ALLOWED_SESSION_STATUSES:
+                    sess_status = "REALIZADO"
+
+                if sess_status == "CANCELADO":
+                    status = "Cancelado"
+                    ratio_str = None
+                elif sess_status == "PENDENTE":
+                    status = "Pendente"
+                    ratio_str = None
                 else:
-                    ratio_str = f"{att_count}/0 (0%)"
-                status = "Realizado"
+                    att_count = len(matching_session.attendances) + len(matching_session.external_guests)
+                    dojo_total = active_students_by_dojo.get(sched.dojo_id, 0)
+                    if dojo_total > 0:
+                        ratio_pct = int((att_count / dojo_total) * 100)
+                        ratio_str = f"{att_count}/{dojo_total} ({ratio_pct}%)"
+                    else:
+                        ratio_str = f"{att_count}/0 (0%)"
+                    status = "Realizado"
+
                 sessions_modal_data[str(sched.id)] = {
                     "session_id": matching_session.id,
                     "date": matching_session.date,
+                    "status": sess_status,
                     "notes": matching_session.notes or "",
                     "photo_url": matching_session.photo_url or "",
                     "document_url": matching_session.document_url or "",
-                    "attended_user_ids": [att.user_id for att in matching_session.attendances],
+                    "attended_user_ids": [att.user_id for att in matching_session.attendances] if sess_status == "REALIZADO" else [],
                     "external_guests": [
                         {"id": eg.id, "name": eg.name}
                         for eg in sorted(matching_session.external_guests, key=lambda x: x.id)
-                    ],
+                    ] if sess_status == "REALIZADO" else [],
                 }
             else:
                 status = "Pendente"
@@ -337,6 +351,7 @@ async def create_session_attendance(
     session_id: str = Form(None),
     date: str = Form(...),
     notes: str = Form(None),
+    status: str = Form("REALIZADO"),
     student_ids: List[int] = Form([]),
     single_class_guest_student_id: str = Form(None),
     single_class_guest_name: str = Form(None),
@@ -358,6 +373,10 @@ async def create_session_attendance(
 
     if current_user.get("role") == "SENSEI" and schedule.dojo_id not in _get_sensei_allowed_dojo_ids(current_user, db):
         raise HTTPException(status_code=403, detail="Acesso negado. Você só pode registrar aulas nos horários dos seus dojos.")
+
+    target_status = (status or "REALIZADO").strip().upper()
+    if target_status not in ALLOWED_SESSION_STATUSES:
+        raise HTTPException(status_code=400, detail="Status de aula inválido. Use PENDENTE, REALIZADO ou CANCELADO.")
 
     upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads", "sessions")
     os.makedirs(upload_dir, exist_ok=True)
@@ -393,8 +412,8 @@ async def create_session_attendance(
         else None
     )
 
-    target_student_ids = list(dict.fromkeys(student_ids))
-    if parsed_guest_student_id and parsed_guest_student_id not in target_student_ids:
+    target_student_ids = list(dict.fromkeys(student_ids)) if target_status == "REALIZADO" else []
+    if target_status == "REALIZADO" and parsed_guest_student_id and parsed_guest_student_id not in target_student_ids:
         target_student_ids.append(parsed_guest_student_id)
 
     clean_notes = notes.strip() if notes and notes.strip() else None
@@ -426,6 +445,7 @@ async def create_session_attendance(
 
     if is_editing:
         session.date = date
+        session.status = target_status
         session.notes = clean_notes
         if new_photo_url is not None:
             old_photo = session.photo_url
@@ -454,6 +474,7 @@ async def create_session_attendance(
             date=date,
             instructor_sensei_id=schedule.instructor_sensei_id,
             notes=clean_notes,
+            status=target_status,
             photo_url=new_photo_url,
             document_url=new_doc_url,
         )
@@ -493,26 +514,31 @@ async def create_session_attendance(
                 st.ready_for_exam = True
 
     # Reconciliar visitantes externos (sem cadastro no sistema)
-    if is_editing and external_guests_submitted == "1":
-        keep_set = set(keep_external_guest_ids)
-        existing_guests = db.query(ClassSessionExternalGuest).filter(
+    if target_status != "REALIZADO":
+        db.query(ClassSessionExternalGuest).filter(
             ClassSessionExternalGuest.session_id == session.id
-        ).all()
-        for eg in existing_guests:
-            if eg.id not in keep_set:
-                db.delete(eg)
-        db.flush()
-
-    if single_class_guest_name and single_class_guest_name.strip():
-        clean_guest_name = single_class_guest_name.strip()
-        existing_names = {
-            eg.name.strip().lower()
-            for eg in db.query(ClassSessionExternalGuest).filter(
+        ).delete(synchronize_session=False)
+    else:
+        if is_editing and external_guests_submitted == "1":
+            keep_set = set(keep_external_guest_ids)
+            existing_guests = db.query(ClassSessionExternalGuest).filter(
                 ClassSessionExternalGuest.session_id == session.id
             ).all()
-        }
-        if clean_guest_name.lower() not in existing_names:
-            db.add(ClassSessionExternalGuest(session_id=session.id, name=clean_guest_name))
+            for eg in existing_guests:
+                if eg.id not in keep_set:
+                    db.delete(eg)
+            db.flush()
+
+        if single_class_guest_name and single_class_guest_name.strip():
+            clean_guest_name = single_class_guest_name.strip()
+            existing_names = {
+                eg.name.strip().lower()
+                for eg in db.query(ClassSessionExternalGuest).filter(
+                    ClassSessionExternalGuest.session_id == session.id
+                ).all()
+            }
+            if clean_guest_name.lower() not in existing_names:
+                db.add(ClassSessionExternalGuest(session_id=session.id, name=clean_guest_name))
 
     db.commit()
     redirect_url = "/schedule"

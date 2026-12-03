@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 from sqlalchemy.exc import IntegrityError
 import os
+import unicodedata
 import uuid
 
 from app.database import get_db
@@ -54,22 +55,63 @@ def can_manage_student(current_user_dict: dict, target_user: User, db: Session) 
                 return True
     return False
 
+def _normalize_sort_name(name: str | None) -> str:
+    raw = unicodedata.normalize("NFKD", (name or "").strip())
+    without_marks = "".join(ch for ch in raw if unicodedata.category(ch) != "Mn")
+    return without_marks.casefold()
+
+
+def _build_management_redirect_url(tab: str | None = None, dojo_id: str | int | None = None, default_tab: str = "students") -> str:
+    target_tab = (tab or default_tab or "students").strip().lower()
+    if target_tab not in ("dojos", "senseis", "alunos", "students"):
+        target_tab = default_tab
+    if target_tab == "alunos":
+        target_tab = "students"
+    params = [f"tab={target_tab}"]
+    if dojo_id is not None and str(dojo_id).strip() and str(dojo_id).strip() != "None":
+        params.append(f"dojo_id={str(dojo_id).strip()}")
+    return "/management?" + "&".join(params)
+
+
 @router.get("/management")
-def management_page(request: Request, db: Session = Depends(get_db)):
+def management_page(request: Request, tab: str = None, dojo_id: str = None, status: str = None, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
     if not current_user or current_user.get("role") == "STUDENT":
         return RedirectResponse(url="/", status_code=303)
 
     dojos = db.query(Dojo).all()
     users = db.query(User).all()
-    senseis = db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN"]), User.is_sensei == True)).all()
-    students = db.query(User).filter(User.role == "STUDENT", User.is_sensei != True).all()
+    senseis = sorted(
+        db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN"]), User.is_sensei == True)).all(),
+        key=lambda u: (_normalize_sort_name(u.name), u.id or 0),
+    )
+    students = sorted(
+        db.query(User).filter(User.role == "STUDENT", User.is_sensei != True).all(),
+        key=lambda u: (_normalize_sort_name(u.name), u.id or 0),
+    )
 
     pending_guests_count = db.query(GuestApproval).filter(GuestApproval.status == "PENDING").count()
     pending_classifieds_count = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").count()
 
-    # LGPD (Art. 11): dados de saude so sao entregues ao navegador para ADMIN, para o proprio
-    # usuario e para Senseis responsaveis pelo aluno (mesma regra de can_manage_student).
+    # Contagem efetiva de treinos por aluno: considera presencas validas (sessoes REALIZADO,
+    # incluindo convidados) e mantem compatibilidade com historico legado em total_attendances.
+    att_count_rows = (
+        db.query(Attendance.user_id, func.count(Attendance.id))
+        .join(ClassSession, Attendance.session_id == ClassSession.id)
+        .filter(ClassSession.status == "REALIZADO")
+        .group_by(Attendance.user_id)
+        .all()
+    )
+    valid_att_by_user = {uid: cnt for uid, cnt in att_count_rows}
+    student_attendance_counts = {
+        u.id: max(u.total_attendances or 0, valid_att_by_user.get(u.id, 0))
+        for u in users
+    }
+
+    sensei_managed_dojos = dojos
+    default_sensei_dojo_id = None
+    sensei_allowed_dojo_ids: set[int] = {d.id for d in dojos}
+
     if is_admin(current_user):
         def can_view_health(target) -> bool:
             return True
@@ -78,6 +120,15 @@ def management_page(request: Request, db: Session = Depends(get_db)):
         sensei_db = db.query(User).filter(User.id == cur_id).first()
         own_dojo_id = sensei_db.dojo_id if sensei_db else None
         managed_ids = {d.id for d in dojos if d.responsible_sensei_id == cur_id}
+        sensei_allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+
+        responsible_dojos = [d for d in dojos if d.responsible_sensei_id == cur_id]
+        if responsible_dojos:
+            sensei_managed_dojos = responsible_dojos
+        else:
+            sensei_managed_dojos = [d for d in dojos if d.id in sensei_allowed_dojo_ids] or dojos
+        if sensei_managed_dojos:
+            default_sensei_dojo_id = sensei_managed_dojos[0].id
 
         def can_view_health(target) -> bool:
             if target.id == cur_id:
@@ -87,6 +138,32 @@ def management_page(request: Request, db: Session = Depends(get_db)):
             if target.supervisor_sensei_id == cur_id:
                 return True
             return bool(target.dojo_id and (target.dojo_id == own_dojo_id or target.dojo_id in managed_ids))
+
+    # Aba inicial e filtro de dojo de origem padrao
+    clean_tab = (tab or "").strip().lower()
+    if clean_tab in ("students", "alunos"):
+        initial_tab = "alunos"
+    elif clean_tab == "senseis":
+        initial_tab = "senseis"
+    elif clean_tab == "dojos":
+        initial_tab = "dojos"
+    else:
+        initial_tab = "alunos" if current_user.get("role") == "SENSEI" else "dojos"
+
+    if dojo_id is not None and dojo_id.strip():
+        selected_student_dojo_id = dojo_id.strip()
+    elif current_user.get("role") == "SENSEI" and default_sensei_dojo_id is not None:
+        selected_student_dojo_id = str(default_sensei_dojo_id)
+    else:
+        selected_student_dojo_id = "all"
+
+    clean_status = (status or "").strip().upper()
+    if clean_status in ("ALL", "TODOS"):
+        selected_student_status = "all"
+    elif clean_status in ("INACTIVE", "INATIVO", "INATIVOS"):
+        selected_student_status = "inactive"
+    else:
+        selected_student_status = "active"
 
     active_students_count = sum(1 for s in students if s.is_active)
     inactive_students_count = sum(1 for s in students if not s.is_active)
@@ -99,6 +176,13 @@ def management_page(request: Request, db: Session = Depends(get_db)):
         "users": users,
         "senseis": senseis,
         "students": students,
+        "student_attendance_counts": student_attendance_counts,
+        "sensei_managed_dojos": sensei_managed_dojos,
+        "sensei_allowed_dojo_ids": sensei_allowed_dojo_ids,
+        "default_sensei_dojo_id": default_sensei_dojo_id,
+        "initial_tab": initial_tab,
+        "selected_student_dojo_id": selected_student_dojo_id,
+        "selected_student_status": selected_student_status,
         "active_students_count": active_students_count,
         "inactive_students_count": inactive_students_count,
         "active_senseis_count": active_senseis_count,
@@ -132,6 +216,8 @@ async def create_user(
     photo_file: UploadFile = File(None),
     photo_base64: str = Form(None),
     lgpd_consent: str = Form("true"),
+    return_tab: str = Form(None),
+    return_dojo_id: str = Form(None),
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
@@ -194,7 +280,7 @@ async def create_user(
             final_photo_url = f"/static/uploads/photos/{filename}"
 
     if not final_photo_url or not final_photo_url.strip():
-        final_photo_url = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200"
+        final_photo_url = None
 
     new_user = User(
         name=name,
@@ -223,7 +309,12 @@ async def create_user(
     except IntegrityError:
         db.rollback()
         return JSONResponse({"error": "Este e-mail já está cadastrado para outro usuário."}, status_code=400)
-    return RedirectResponse(url="/management", status_code=303)
+    default_tab = "students" if role == "STUDENT" else "senseis"
+    redirect_dojo = return_dojo_id if return_dojo_id is not None else (parsed_dojo_id if role == "STUDENT" else None)
+    return RedirectResponse(
+        url=_build_management_redirect_url(return_tab, redirect_dojo, default_tab=default_tab),
+        status_code=303,
+    )
 
 @router.post("/api/dojos/create")
 async def create_dojo(
@@ -294,6 +385,8 @@ async def update_dojo(
     photo_url: str = Form(None),
     photo_file: UploadFile = File(None),
     photo_base64: str = Form(None),
+    return_tab: str = Form(None),
+    return_dojo_id: str = Form(None),
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
@@ -477,6 +570,8 @@ async def update_user(
     photo_url: str = Form(None),
     photo_file: UploadFile = File(None),
     photo_base64: str = Form(None),
+    return_tab: str = Form(None),
+    return_dojo_id: str = Form(None),
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
@@ -595,10 +690,15 @@ async def update_user(
     except IntegrityError:
         db.rollback()
         return JSONResponse({"error": "Este e-mail já está sendo utilizado por outro usuário."}, status_code=400)
-    return RedirectResponse(url="/management", status_code=303)
+    default_tab = "students" if target_user.role == "STUDENT" else "senseis"
+    redirect_dojo = return_dojo_id if return_dojo_id is not None else (parsed_dojo_id if target_user.role == "STUDENT" else None)
+    return RedirectResponse(
+        url=_build_management_redirect_url(return_tab, redirect_dojo, default_tab=default_tab),
+        status_code=303,
+    )
 
 @router.post("/api/users/{user_id}/delete")
-def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
+def delete_user(user_id: int, request: Request, tab: str = None, dojo_id: str = None, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
     if not current_user:
         return JSONResponse({"error": "Sessão expirada ou não autenticado."}, status_code=401)
@@ -614,6 +714,7 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     if not can_manage_student(current_user, target_user, db):
         return JSONResponse({"error": "Acesso negado para excluir este usuário."}, status_code=403)
 
+    target_role = target_user.role
     fin_count = db.query(FinancialTransaction).filter(FinancialTransaction.user_id == user_id).count()
     if fin_count > 0:
         return JSONResponse(
@@ -657,7 +758,8 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     if "application/json" in accept_header or request.headers.get("x-requested-with") == "XMLHttpRequest":
         return JSONResponse({"status": "success", "message": "Usuário excluído com sucesso!"})
 
-    return RedirectResponse(url="/management", status_code=303)
+    default_tab = "students" if target_role == "STUDENT" else "senseis"
+    return RedirectResponse(url=_build_management_redirect_url(tab, dojo_id, default_tab=default_tab), status_code=303)
 
 NEXT_BELT_RANK_MAP = {
     "mukyu": "5º Kyu (Amarela)",
@@ -733,10 +835,11 @@ def get_user_attendances(user_id: int, request: Request, db: Session = Depends(g
     if not can_manage_student(current_user, target_user, db):
         raise HTTPException(status_code=403, detail="Acesso negado ao histórico de presenças deste usuário.")
     
-    # Query attendances stored in DB
+    # Query attendances stored in DB (somente sessoes REALIZADO; exclui CANCELADO/PENDENTE)
     db_atts = (
         db.query(Attendance)
-        .filter(Attendance.user_id == user_id)
+        .join(ClassSession, Attendance.session_id == ClassSession.id)
+        .filter(Attendance.user_id == user_id, ClassSession.status == "REALIZADO")
         .all()
     )
     
@@ -776,7 +879,7 @@ def get_user_attendances(user_id: int, request: Request, db: Session = Depends(g
     records.sort(key=lambda x: x["date_raw"], reverse=True)
     
     # If total_attendances is greater than stored records, generate realistic historical attendance rows up to total_attendances
-    target_count = target_user.total_attendances or 0
+    target_count = max(target_user.total_attendances or 0, len(records))
     if len(records) < target_count:
         import datetime
         cur_date = datetime.date.today()
@@ -814,7 +917,7 @@ def get_user_attendances(user_id: int, request: Request, db: Session = Depends(g
         "user_dojo": target_user.dojo.name if target_user.dojo else "RioAiki Dojo",
         "user_sensei": target_user.supervisor_sensei.name if target_user.supervisor_sensei else "Sensei Geral",
         "belt_rank": target_user.belt_rank,
-        "total_attendances": target_user.total_attendances or 0,
+        "total_attendances": target_count,
         "records_count": len(records),
         "attendances": records
     })

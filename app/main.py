@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 from app.database import engine, Base, get_db
 # seed_data é importado sob demanda apenas em desenvolvimento ou execução manual
 from app.security.auth import decode_access_token
@@ -22,6 +23,14 @@ from app.version import VERSION, get_version_info, validate_db_schema_version, S
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("dojocho")
+
+def _ensure_class_session_status_column():
+    """Garante a coluna status em class_sessions para bancos SQLite legados."""
+    with engine.begin() as conn:
+        cols = [row[1] for row in conn.execute(text("PRAGMA table_info(class_sessions)")).fetchall()]
+        if cols and "status" not in cols:
+            conn.execute(text("ALTER TABLE class_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'REALIZADO'"))
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -47,6 +56,7 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Database rioaiki.db found. Ensuring tables...")
         Base.metadata.create_all(bind=engine)
+    _ensure_class_session_status_column()
     yield
 
 app = FastAPI(

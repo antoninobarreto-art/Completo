@@ -427,3 +427,133 @@ def test_session_individual_attachment_removal(diary_env):
     data_final = _extract_sessions_modal_data(client.get("/schedule").text)["201"]
     assert data_final["photo_url"] == ""
     assert data_final["document_url"] == ""
+
+
+def test_session_status_transitions_pendente_cancelado_reabrir_realizado(diary_env):
+    client, SessionMaker, _ = diary_env
+    today_iso = _today_sao_paulo().isoformat()
+
+    # 0. Estado inicial da grade: PENDENTE (sem sessão criada)
+    r_init = client.get("/schedule")
+    assert r_init.status_code == 200
+    assert 'data-status="Pendente"' in r_init.text
+    assert ">PENDENTE<" in r_init.text
+    assert 'id="btn-cancel-session"' in r_init.text
+    assert 'id="btn-reopen-session"' in r_init.text
+
+    # 1. Marcar como CANCELADO com observação (mesmo que student_ids seja enviado, não contabiliza presença)
+    cancel_reason = "Feriado municipal / manutenção do tatame"
+    r_cancel = client.post(
+        "/api/sessions/create-with-attendance",
+        data={
+            "schedule_id": "201",
+            "date": today_iso,
+            "status": "CANCELADO",
+            "notes": cancel_reason,
+            "student_ids": ["10", "11"],
+            "single_class_guest_name": "Visitante Ignorado",
+        },
+        follow_redirects=False,
+    )
+    assert r_cancel.status_code == 303
+
+    r_after_cancel = client.get("/schedule")
+    assert r_after_cancel.status_code == 200
+    assert 'data-status="Cancelado"' in r_after_cancel.text
+    assert ">CANCELADO<" in r_after_cancel.text
+    assert "Sem treino" in r_after_cancel.text
+
+    modal_cancel = _extract_sessions_modal_data(r_after_cancel.text)["201"]
+    assert modal_cancel["status"] == "CANCELADO"
+    assert modal_cancel["notes"] == cancel_reason
+    assert modal_cancel["attended_user_ids"] == []
+    assert modal_cancel["external_guests"] == []
+    sess_id = modal_cancel["session_id"]
+
+    db = SessionMaker()
+    try:
+        sess = db.query(ClassSession).filter(ClassSession.id == sess_id).first()
+        assert sess.status == "CANCELADO"
+        assert db.query(Attendance).filter(Attendance.session_id == sess_id).count() == 0
+        assert db.query(ClassSessionExternalGuest).filter(ClassSessionExternalGuest.session_id == sess_id).count() == 0
+        assert db.query(User).filter(User.id == 10).first().total_attendances == 0
+        assert db.query(User).filter(User.id == 11).first().total_attendances == 0
+    finally:
+        db.close()
+
+    # 2. Reabrir aula (voltar para PENDENTE)
+    r_reopen = client.post(
+        "/api/sessions/create-with-attendance",
+        data={
+            "schedule_id": "201",
+            "session_id": str(sess_id),
+            "date": today_iso,
+            "status": "PENDENTE",
+            "notes": "",
+        },
+        follow_redirects=False,
+    )
+    assert r_reopen.status_code == 303
+
+    r_after_reopen = client.get("/schedule")
+    assert r_after_reopen.status_code == 200
+    assert 'data-status="Pendente"' in r_after_reopen.text
+    assert ">PENDENTE<" in r_after_reopen.text
+    modal_reopen = _extract_sessions_modal_data(r_after_reopen.text)["201"]
+    assert modal_reopen["status"] == "PENDENTE"
+    assert modal_reopen["attended_user_ids"] == []
+
+    # 3. Concluir chamada como REALIZADO com presença do aluno 10
+    r_done = client.post(
+        "/api/sessions/create-with-attendance",
+        data={
+            "schedule_id": "201",
+            "session_id": str(sess_id),
+            "date": today_iso,
+            "status": "REALIZADO",
+            "notes": "Treino realizado após reabertura",
+            "student_ids": ["10"],
+        },
+        follow_redirects=False,
+    )
+    assert r_done.status_code == 303
+
+    r_after_done = client.get("/schedule")
+    assert r_after_done.status_code == 200
+    assert 'data-status="Realizado"' in r_after_done.text
+    assert ">REALIZADO<" in r_after_done.text
+    assert "1/2 (50%)" in r_after_done.text
+
+    db = SessionMaker()
+    try:
+        sess = db.query(ClassSession).filter(ClassSession.id == sess_id).first()
+        assert sess.status == "REALIZADO"
+        assert db.query(Attendance).filter(Attendance.session_id == sess_id).count() == 1
+        assert db.query(User).filter(User.id == 10).first().total_attendances == 1
+        assert db.query(User).filter(User.id == 11).first().total_attendances == 0
+    finally:
+        db.close()
+
+    # 4. Cancelar aula que já estava REALIZADO limpa presenças anteriores e zera total_attendances
+    r_cancel_again = client.post(
+        "/api/sessions/create-with-attendance",
+        data={
+            "schedule_id": "201",
+            "session_id": str(sess_id),
+            "date": today_iso,
+            "status": "CANCELADO",
+            "notes": "Cancelada após chamada",
+            "student_ids": ["10"],
+        },
+        follow_redirects=False,
+    )
+    assert r_cancel_again.status_code == 303
+
+    db = SessionMaker()
+    try:
+        sess = db.query(ClassSession).filter(ClassSession.id == sess_id).first()
+        assert sess.status == "CANCELADO"
+        assert db.query(Attendance).filter(Attendance.session_id == sess_id).count() == 0
+        assert db.query(User).filter(User.id == 10).first().total_attendances == 0
+    finally:
+        db.close()

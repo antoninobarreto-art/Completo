@@ -61,6 +61,7 @@
             <option value="all">Todos os Status</option>
             <option value="Realizado">Realizado</option>
             <option value="Pendente">Pendente</option>
+            <option value="Cancelado">Cancelado</option>
         </select>
     </div>
 </div>
@@ -102,12 +103,15 @@
 
             <div class="diario-footer" style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;">
                 {% if item.status == 'Realizado' %}
-                    <span class="badge badge-emerald">Realizado</span>
+                    <span class="badge badge-emerald">REALIZADO</span>
                     {% if item.ratio_str %}
                         <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 600;">{{ item.ratio_str }}</span>
                     {% endif %}
+                {% elif item.status == 'Cancelado' %}
+                    <span class="badge badge-rose">CANCELADO</span>
+                    <span style="font-size: 0.72rem; color: var(--accent-rose); font-weight: 600;">Sem treino</span>
                 {% else %}
-                    <span class="badge badge-cyan">Pendente</span>
+                    <span class="badge badge-cyan">PENDENTE</span>
                 {% endif %}
             </div>
         </div>
@@ -127,12 +131,27 @@
             <h3 style="color: white;" id="modal-session-title"><i class="fa-solid fa-clipboard-user"></i> Diário de Aula</h3>
             <button class="modal-close">&times;</button>
         </div>
-        <form action="/api/sessions/create-with-attendance" method="POST" enctype="multipart/form-data">
+        <form id="modal-session-form" action="/api/sessions/create-with-attendance" method="POST" enctype="multipart/form-data">
             <input type="hidden" name="schedule_id" id="modal-schedule-id">
             <input type="hidden" name="session_id" id="modal-session-id" value="">
+            <input type="hidden" name="status" id="modal-session-status" value="REALIZADO">
             <input type="hidden" name="external_guests_submitted" value="1">
             <input type="hidden" name="remove_photo" id="modal-remove-photo" value="0">
             <input type="hidden" name="remove_document" id="modal-remove-document" value="0">
+
+            <div id="modal-cancelled-banner" style="display: none; margin-bottom: 1rem; padding: 0.85rem 1rem; background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.45); border-radius: var(--radius-md); color: var(--text-main);">
+                <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.92rem; color: #FB7185; display: flex; align-items: center; gap: 0.45rem;">
+                            <i class="fa-solid fa-ban"></i> Aula Cancelada nesta Data
+                        </div>
+                        <div id="modal-cancelled-reason" style="font-size: 0.82rem; margin-top: 0.25rem; color: var(--text-main);"></div>
+                    </div>
+                    <button type="button" id="btn-reopen-session" class="btn btn-secondary btn-sm" onclick="submitSessionWithStatus('PENDENTE')" style="white-space: nowrap;">
+                        <i class="fa-solid fa-rotate-left"></i> Reabrir Aula (Voltar para Pendente)
+                    </button>
+                </div>
+            </div>
             
             <div class="form-group">
                 <label class="form-label">Data da Aula</label>
@@ -157,7 +176,7 @@
                     <div id="modal-photo-preview" style="display: none; margin-top: 0.5rem; padding: 0.5rem; background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.3); border-radius: var(--radius-md);">
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">
                             <a id="modal-photo-link" href="#" target="_blank" rel="noopener" style="display: flex; align-items: center; gap: 0.6rem; text-decoration: none; color: var(--accent-cyan); font-size: 0.8rem; font-weight: 600;">
-                                <img id="modal-photo-thumb" src="" alt="Foto da aula" style="width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border);">
+                                <img id="modal-photo-thumb" src="" alt="Foto da aula" style="width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border);" onerror="this.style.display='none';">
                                 <span><i class="fa-solid fa-arrow-up-right-from-square"></i> Visualizar foto anexada</span>
                             </a>
                             <button type="button" id="modal-remove-photo-btn" onclick="markRemoveSessionAttachment('photo')" style="background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.35); color: #FB7185; border-radius: 6px; padding: 0.25rem 0.5rem; font-size: 0.72rem; font-weight: 600; cursor: pointer; white-space: nowrap;">
@@ -278,9 +297,14 @@
                 {% endfor %}
             </div>
 
-            <button type="submit" class="btn btn-emerald" style="width: 100%; margin-top: 1.2rem; font-size: 1rem; padding: 0.8rem;">
-                <i class="fa-solid fa-check"></i> Salvar Presenças e Concluir Chamada
-            </button>
+            <div style="display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1.2rem;">
+                <button type="submit" id="btn-save-session" class="btn btn-emerald" style="width: 100%; font-size: 1rem; padding: 0.8rem;" onclick="setSessionStatus('REALIZADO')">
+                    <i class="fa-solid fa-check"></i> Salvar Presenças e Concluir Chamada
+                </button>
+                <button type="button" id="btn-cancel-session" class="btn btn-rose" style="width: 100%; font-size: 0.92rem; padding: 0.65rem;" onclick="cancelSessionOnDate()">
+                    <i class="fa-solid fa-ban"></i> Cancelar Aula nesta Data
+                </button>
+            </div>
         </form>
     </div>
 </div>
@@ -436,7 +460,7 @@
             </div>
             <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 1rem;">Salvar Alterações no Horário</button>
         </form>
-        <form id="delete-schedule-form" action="" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este horário?')" style="margin-top: 0.6rem;">
+        <form id="delete-schedule-form" action="" method="POST" data-confirm="Tem certeza que deseja excluir este horário?" style="margin-top: 0.6rem;">
             <button type="submit" class="btn btn-rose" style="width: 100%;"><i class="fa-solid fa-trash"></i> Excluir Horário</button>
         </form>
     </div>
@@ -691,10 +715,54 @@ function onSessionFileSelected(kind) {
     }
 }
 
+function setSessionStatus(statusVal) {
+    const statusInput = document.getElementById('modal-session-status');
+    if (statusInput) {
+        statusInput.value = statusVal;
+    }
+}
+
+function submitSessionWithStatus(statusVal) {
+    const form = document.getElementById('modal-session-form');
+    setSessionStatus(statusVal);
+    if (form) {
+        form.submit();
+    }
+}
+
+async function cancelSessionOnDate() {
+    const ok = await dojochoConfirm('Confirmar o cancelamento desta aula nesta data? Nenhuma presença será contabilizada.', {
+        variant: 'danger',
+        confirmText: 'Cancelar Aula'
+    });
+    if (ok) {
+        submitSessionWithStatus('CANCELADO');
+    }
+}
+
 function openSessionModal(scheduleId, title, dojoName, dojoId, attendedUserIds = [], sessionDate = '') {
     const sessionData = SESSIONS_MODAL_DATA[String(scheduleId)] || null;
     const effectiveAttendedIds = sessionData ? (sessionData.attended_user_ids || []) : attendedUserIds;
     const effectiveDate = (sessionData && sessionData.date) ? sessionData.date : sessionDate;
+    const sessionStatus = (sessionData && sessionData.status) ? sessionData.status : 'PENDENTE';
+
+    setSessionStatus('REALIZADO');
+    const cancelledBanner = document.getElementById('modal-cancelled-banner');
+    const cancelledReason = document.getElementById('modal-cancelled-reason');
+    const cancelBtn = document.getElementById('btn-cancel-session');
+    if (cancelledBanner && cancelledReason) {
+        if (sessionStatus === 'CANCELADO') {
+            const notesText = sessionData && sessionData.notes ? sessionData.notes.trim() : '';
+            cancelledReason.textContent = notesText ? ('Motivo: ' + notesText) : 'Nenhum motivo informado.';
+            cancelledBanner.style.display = 'block';
+        } else {
+            cancelledReason.textContent = '';
+            cancelledBanner.style.display = 'none';
+        }
+    }
+    if (cancelBtn) {
+        cancelBtn.style.display = (sessionStatus === 'CANCELADO') ? 'none' : 'inline-flex';
+    }
 
     document.getElementById('modal-schedule-id').value = scheduleId;
     const sessionIdField = document.getElementById('modal-session-id');

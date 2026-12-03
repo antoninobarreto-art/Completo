@@ -109,11 +109,11 @@ async function approveGuestRequest(approvalId, status) {
         if (response.ok) {
             window.location.reload();
         } else {
-            alert('Erro ao atualizar aprovação de aluno convidado.');
+            dojochoAlert('Erro ao atualizar aprovação de aluno convidado.');
         }
     } catch (err) {
         console.error(err);
-        alert('Erro na requisição.');
+        dojochoAlert('Erro na requisição.');
     }
 }
 
@@ -130,16 +130,20 @@ async function approveClassified(classifiedId, status) {
             window.location.reload();
         } else {
             const errData = await response.json().catch(() => ({}));
-            alert(errData.error || 'Erro ao atualizar anúncio.');
+            dojochoAlert(errData.error || 'Erro ao atualizar anúncio.');
         }
     } catch (err) {
         console.error(err);
-        alert('Erro na requisição.');
+        dojochoAlert('Erro na requisição.');
     }
 }
 
 // API Action: Toggle Student Active Status
 async function toggleUserStatus(userId, currentStatus) {
+    if (currentStatus) {
+        const ok = await dojochoConfirm('Inativar este aluno?', { variant: 'danger', confirmText: 'Inativar' });
+        if (!ok) return;
+    }
     try {
         const newStatus = !currentStatus;
         const response = await fetch(`/api/users/${userId}/toggle-status?is_active=${newStatus}`, {
@@ -148,11 +152,11 @@ async function toggleUserStatus(userId, currentStatus) {
         if (response.ok) {
             window.location.reload();
         } else {
-            alert('Erro ao alterar status do usuário.');
+            dojochoAlert('Erro ao alterar status do usuário.');
         }
     } catch (err) {
         console.error(err);
-        alert('Erro de rede.');
+        dojochoAlert('Erro de rede.');
     }
 }
 
@@ -162,7 +166,7 @@ function validateFileSize(inputElement, maxMB) {
         const file = inputElement.files[0];
         const maxBytes = maxMB * 1024 * 1024;
         if (file.size > maxBytes) {
-            alert(`⚠️ Arquivo muito grande!\nO arquivo "${file.name}" tem ${(file.size / (1024 * 1024)).toFixed(2)} MB, que excede o limite máximo permitido de ${maxMB} MB.\n\nPor favor, escolha um arquivo menor.`);
+            dojochoAlert(`⚠️ Arquivo muito grande!\nO arquivo "${file.name}" tem ${(file.size / (1024 * 1024)).toFixed(2)} MB, que excede o limite máximo permitido de ${maxMB} MB.\n\nPor favor, escolha um arquivo menor.`);
             inputElement.value = ''; // Limpa a seleção
         }
     }
@@ -235,7 +239,7 @@ async function startWebcam(btn) {
         container.style.display = 'block';
         btn.style.display = 'none';
     } catch (err) {
-        alert("⚠️ Não foi possível acessar a câmera. Verifique se o navegador possui permissão de uso da webcam.");
+        dojochoAlert("⚠️ Não foi possível acessar a câmera. Verifique se o navegador possui permissão de uso da webcam.");
     }
 }
 
@@ -271,11 +275,21 @@ function captureWebcam(btn) {
 
 // Dynamic Grid Column Selector (1, 2, 3, 4, 5 columns)
 function changeGridColumns(gridId, selectElement) {
+    if (typeof window.applyResponsiveGridColumns === 'function') {
+        window.applyResponsiveGridColumns(gridId, selectElement);
+        return;
+    }
     const grid = document.getElementById(gridId);
-    if (!grid) return;
-    const count = selectElement.value;
-    grid.className = grid.className.replace(/\bgrid-cols-\d\b/g, '').trim();
+    if (!grid || !selectElement) return;
+    const count = Math.min(5, Math.max(1, parseInt(selectElement.value, 10) || 3));
+    grid.className = grid.className.replace(/\bgrid-cols-\d\b/g, '').replace(/\bcols-5\b/g, '').trim();
     grid.classList.add(`grid-cols-${count}`);
+    if (count === 5) grid.classList.add('cols-5');
+    grid.style.display = 'grid';
+    grid.style.width = '100%';
+    grid.style.maxWidth = '100%';
+    grid.style.boxSizing = 'border-box';
+    grid.style.gridTemplateColumns = (count === 1) ? 'minmax(0, 1fr)' : `repeat(${count}, minmax(0, 1fr))`;
 }
 
 // Tab Switching for Management (Dojos, Senseis, Alunos)
@@ -292,6 +306,10 @@ function switchManagementTab(tabName) {
     
     const activeTabBtn = document.getElementById(`tab-btn-${tabName}`);
     if (activeTabBtn) activeTabBtn.classList.add('active');
+
+    if (typeof syncAllManagementGrids === 'function') {
+        syncAllManagementGrids();
+    }
 }
 
 

@@ -25,7 +25,7 @@
     </div>
     <div class="filter-group" style="min-width: 225px; flex: 0 0 auto;">
         <span class="filter-label"><i class="fa-solid fa-table-columns"></i> Colunas:</span>
-        <select class="form-select" style="min-width: 135px; width: auto;" onchange="changeGridColumns('grid-events', this)">
+        <select class="form-select grid-columns-select" data-target-grid="grid-events" style="min-width: 135px; width: auto;" onchange="changeGridColumns('grid-events', this)">
             <option value="1">1 Coluna</option>
             <option value="2">2 Colunas</option>
             <option value="3" selected>3 Colunas</option>
@@ -36,9 +36,9 @@
 </div>
 
 <!-- EVENTS GRID -->
-<div class="grid-3 grid-dynamic" id="grid-events">
+<div class="grid-dynamic grid-cols-3" id="grid-events" style="display: grid; width: 100%; max-width: 100%; box-sizing: border-box; gap: 1.25rem; grid-template-columns: repeat(3, minmax(0, 1fr));">
     {% for event in events %}
-    <div class="card" id="event-{{ event.id }}" style="padding: 0; overflow: hidden; display: flex; flex-direction: column; scroll-margin-top: 100px;">
+    <div class="card" id="event-{{ event.id }}" style="padding: 0; overflow: hidden; display: flex; flex-direction: column; scroll-margin-top: 100px; min-width: 0; width: 100%; box-sizing: border-box;">
         <div style="position: relative;">
             {% if event.photo_url and event.photo_url.strip() %}
             <img src="{{ event.photo_url }}" alt="{{ event.title }}" style="width: 100%; height: 220px; object-fit: cover; display: block;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
@@ -67,7 +67,7 @@
             {% endif %}
         </div>
 
-        <div style="padding: 1.5rem; flex: 1; display: flex; flex-direction: column;">
+        <div style="padding: 1.5rem; flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden;">
             <h3 style="font-size: 1.3rem; color: white; margin-bottom: 0.4rem;">{{ event.title }}</h3>
             <p style="font-size: 0.875rem; color: var(--accent-cyan); margin-bottom: 0.8rem;">
                 <i class="fa-solid fa-location-dot"></i> {{ event.location }}
@@ -86,36 +86,36 @@
                 </div>
             </div>
 
-            <!-- BOX DE TAREFAS DO EVENTO -->
-            {% if event.tasks and event.tasks|length > 0 %}
-            <div style="background: var(--bg-surface); padding: 1rem; border-radius: var(--radius-sm); margin-bottom: 1.2rem; border: 1px solid var(--border-highlight);">
-                <div style="font-size: 0.85rem; color: var(--accent-cyan); font-weight: 700; margin-bottom: 0.6rem; display: flex; align-items: center; justify-content: space-between;">
+            <!-- BOX DE TAREFAS DO EVENTO (SOMENTE ADMIN E SENSEI) -->
+            {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] and event.tasks and event.tasks|length > 0 %}
+            <div style="background: var(--bg-surface); padding: 1rem; border-radius: var(--radius-sm); margin-bottom: 1.2rem; border: 1px solid var(--border-highlight); min-width: 0; max-width: 100%; overflow: hidden;">
+                <div style="font-size: 0.85rem; color: var(--accent-cyan); font-weight: 700; margin-bottom: 0.6rem; display: flex; align-items: center; justify-content: space-between; min-width: 0;">
                     <span><i class="fa-solid fa-list-check"></i> Tarefas da Organização ({{ event.tasks|length }})</span>
                 </div>
-                <div style="display: flex; flex-direction: column; gap: 0.4rem;">
+                <div style="display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; max-width: 100%;">
                     {% for task in event.tasks %}
-                    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 0.8rem; background: rgba(255,255,255,0.03); padding: 0.45rem 0.65rem; border-radius: 4px; border: 1px solid var(--border-color);">
-                        <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.45rem; font-size: 0.8rem; background: rgba(255,255,255,0.03); padding: 0.45rem 0.65rem; border-radius: 4px; border: 1px solid var(--border-color); min-width: 0; max-width: 100%; overflow: hidden;">
+                        <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1 1 160px; min-width: 0;">
                             {% if current_user and (current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and event.main_sensei_id == current_user.sub|int)) %}
-                            <form action="/api/events/{{ event.id }}/tasks/{{ task.id }}/toggle" method="POST" style="display: inline;">
+                            <form action="/api/events/{{ event.id }}/tasks/{{ task.id }}/toggle" method="POST" style="display: inline; flex-shrink: 0;">
                                 <input type="checkbox" onchange="this.form.submit()" {% if task.is_completed %}checked{% endif %} style="cursor: pointer; accent-color: var(--accent-emerald);">
                             </form>
                             {% else %}
-                            <i class="fa-solid {% if task.is_completed %}fa-circle-check{% else %}fa-circle-notch{% endif %}" style="color: {% if task.is_completed %}var(--accent-emerald){% else %}var(--text-dim){% endif %};"></i>
+                            <i class="fa-solid {% if task.is_completed %}fa-circle-check{% else %}fa-circle-notch{% endif %}" style="color: {% if task.is_completed %}var(--accent-emerald){% else %}var(--text-dim){% endif %}; flex-shrink: 0;"></i>
                             {% endif %}
                             
-                            <span style="{% if task.is_completed %}text-decoration: line-through; color: var(--text-dim);{% else %}color: white; font-weight: 600;{% endif %}">
+                            <span style="{% if task.is_completed %}text-decoration: line-through; color: var(--text-dim);{% else %}color: white; font-weight: 600;{% endif %} min-width: 0; overflow-wrap: anywhere;">
                                 {{ task.description }}
                             </span>
                         </div>
-                        <div style="display: flex; align-items: center; gap: 0.4rem;">
+                        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; min-width: 0; max-width: 100%;">
                             {% if task.assigned_user %}
-                            <span class="badge badge-cyan" style="font-size: 0.725rem; white-space: nowrap;" title="Responsável pela tarefa">
+                            <span class="badge badge-cyan" style="font-size: 0.725rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block;" title="Responsável pela tarefa: {{ task.assigned_user.name }}">
                                 <i class="fa-solid fa-user-ninja"></i> {{ task.assigned_user.name }}
                             </span>
                             {% endif %}
                             {% if task.due_date %}
-                            <span class="badge badge-amber" style="font-size: 0.725rem; white-space: nowrap;"><i class="fa-regular fa-clock"></i> {{ task.due_date|date_br }}</span>
+                            <span class="badge badge-amber" style="font-size: 0.725rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><i class="fa-regular fa-clock"></i> {{ task.due_date|date_br }}</span>
                             {% endif %}
                         </div>
                     </div>
@@ -124,70 +124,56 @@
             </div>
             {% endif %}
 
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
-                <span class="badge badge-primary"><i class="fa-solid fa-check"></i> {{ (event.presences|length) + (event.external_participants|length) }} Confirmados</span>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; min-width: 0; max-width: 100%;">
+                {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+                <button type="button" class="badge badge-primary" onclick="openEventAttendeesModal({{ event.id }})" style="cursor: pointer; transition: filter 0.15s ease;" onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter=''" title="Ver lista de participantes confirmados">
+                    <i class="fa-solid fa-check"></i> {{ (event.presences|length) + (event.external_participants|length) }} Confirmados
+                </button>
+                {% endif %}
                 
-                <div style="display: flex; gap: 0.4rem; align-items: center;">
+                <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; min-width: 0; margin-left: auto;">
                     {% if current_user and (current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and event.main_sensei_id == current_user.sub|int)) %}
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="openEditEventModal({
-                        id: {{ event.id }},
-                        title: '{{ event.title|replace("'", "\\'") }}',
-                        date_time: '{{ event.date_time|replace("'", "\\'") }}',
-                        location: '{{ event.location|replace("'", "\\'") }}',
-                        main_sensei_id: {{ event.main_sensei_id or 'null' }},
-                        assistant_senseis: '{{ (event.assistant_senseis or '')|replace("'", "\\'") }}',
-                        description: '{{ event.description|replace("'", "\\'") }}',
-                        price: {{ event.price or 0.0 }},
-                        photo_url: '{{ event.photo_url or '' }}',
-                        tasks: [
-                            {% for t in event.tasks %}
-                            { id: {{ t.id }}, description: '{{ t.description|replace("'", "\\'") }}', due_date: '{{ t.due_date or '' }}', assigned_user_id: {{ t.assigned_user_id or 'null' }}, is_completed: {{ 'true' if t.is_completed else 'false' }} }{% if not loop.last %},{% endif %}
-                            {% endfor %}
-                        ],
-                        presences: [
-                            {% for p in event.presences %}
-                            {
-                                user_id: {{ p.user_id }},
-                                user_name: '{{ (p.user.name or "")|replace("'", "\\'") if p.user else "Participante" }}',
-                                user_belt: '{{ (p.user.belt_rank or "")|replace("'", "\\'") if p.user else "" }}',
-                                user_photo: '{{ p.user.photo_url if p.user else "" }}',
-                                user_dojo: '{{ (p.user.dojo.name or "")|replace("'", "\\'") if (p.user and p.user.dojo) else "" }}',
-                                status: '{{ p.status or "CONFIRMED" }}'
-                            }{% if not loop.last %},{% endif %}
-                            {% endfor %}
-                        ],
-                        external_participants: [
-                            {% for ep in event.external_participants %}
-                            {
-                                id: {{ ep.id }},
-                                name: '{{ (ep.name or "")|replace("'", "\\'") }}',
-                                dojo: '{{ (ep.dojo or "")|replace("'", "\\'") }}',
-                                association: '{{ (ep.association or "")|replace("'", "\\'") }}',
-                                belt_rank: '{{ (ep.belt_rank or "")|replace("'", "\\'") }}',
-                                is_present: {{ 'true' if ep.is_present else 'false' }}
-                            }{% if not loop.last %},{% endif %}
-                            {% endfor %}
-                        ]
-                    })">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="openEditEventModalById({{ event.id }})">
                         <i class="fa-solid fa-pen-to-square"></i> Editar
                     </button>
-                    <form action="/api/events/{{ event.id }}/delete" method="POST" onsubmit="return confirm('Excluir este evento?')" style="display: inline;">
+                    <form action="/api/events/{{ event.id }}/delete" method="POST" data-confirm="Excluir este evento?" style="display: inline;">
                         <button type="submit" class="btn btn-rose btn-sm"><i class="fa-solid fa-trash"></i></button>
                     </form>
                     {% endif %}
                     
+                    {% if event.id in registered_event_ids %}
+                    <form action="/api/events/{{ event.id }}/cancel" method="POST" data-confirm="Cancelar sua inscrição neste evento?" data-confirm-variant="primary" style="display: inline;">
+                        <button type="submit" class="btn btn-amber btn-sm" title="Clique para cancelar sua inscrição">
+                            <i class="fa-solid fa-user-check"></i> Inscrito (Cancelar)
+                        </button>
+                    </form>
+                    {% else %}
                     <form action="/api/events/{{ event.id }}/register" method="POST" style="display: inline;">
                         <input type="hidden" name="user_id" value="{{ current_user.sub if current_user else 1 }}">
                         <button type="submit" class="btn btn-emerald btn-sm">
                             <i class="fa-solid fa-user-plus"></i> Inscrever-se
                         </button>
                     </form>
+                    {% endif %}
                 </div>
             </div>
         </div>
     </div>
     {% endfor %}
 </div>
+
+{% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+<!-- MODAL LISTA DE INSCRITOS CONFIRMADOS -->
+<div class="modal-backdrop" id="modal-event-attendees">
+    <div class="modal-content" style="max-width: 680px;">
+        <div class="modal-header">
+            <h3 style="color: white;" id="attendees-modal-title"><i class="fa-solid fa-users"></i> Inscritos Confirmados</h3>
+            <button class="modal-close" type="button" onclick="document.getElementById('modal-event-attendees').classList.remove('active')">&times;</button>
+        </div>
+        <div id="attendees-modal-list" style="display: flex; flex-direction: column; gap: 0.6rem; max-height: 60vh; overflow-y: auto;"></div>
+    </div>
+</div>
+{% endif %}
 
 <!-- MODAL CRIAR EVENTO -->
 <div class="modal-backdrop" id="modal-new-event">
@@ -725,6 +711,135 @@ function updateAuxiliariesComponent(formGroup, valuesArray) {
     }
 }
 
+function getEventsModalData() {
+    if (window._EVENTS_MODAL_DATA_CACHE) return window._EVENTS_MODAL_DATA_CACHE;
+    const el = document.getElementById('events-modal-data');
+    try {
+        window._EVENTS_MODAL_DATA_CACHE = el ? JSON.parse(el.textContent || '{}') : {};
+    } catch (e) {
+        window._EVENTS_MODAL_DATA_CACHE = {};
+    }
+    return window._EVENTS_MODAL_DATA_CACHE;
+}
+
+function openEditEventModalById(eventId) {
+    const data = getEventsModalData();
+    const ev = data[String(eventId)];
+    if (!ev) return;
+    openEditEventModal(ev);
+}
+
+function getParticipantInitials(name) {
+    const clean = String(name || 'PA').trim();
+    if (!clean) return 'PA';
+    return clean.slice(0, 2).toUpperCase();
+}
+
+function buildParticipantAvatarHtml(name, photoUrl) {
+    const safeUrl = safeImageUrl(photoUrl, '');
+    const initials = escapeHtml(getParticipantInitials(name));
+    const fallbackStyle = 'width: 40px; height: 40px; min-width: 40px; border-radius: 50%; background: linear-gradient(135deg, #3b82f6, #6366f1); color: #ffffff; align-items: center; justify-content: center; font-weight: 700; font-size: 0.85rem; flex-shrink: 0;';
+    if (safeUrl) {
+        return `<img src="${escapeHtml(safeUrl)}" alt="${escapeHtml(name || 'Participante')}" style="width: 40px; height: 40px; min-width: 40px; border-radius: 50%; object-fit: cover; border: 1px solid var(--accent-emerald); flex-shrink: 0;" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';">` +
+               `<div class="participant-avatar-initials" style="display: none; ${fallbackStyle}">${initials}</div>`;
+    }
+    return `<div class="participant-avatar-initials" style="display: inline-flex; ${fallbackStyle}">${initials}</div>`;
+}
+
+function createParticipantAvatarNode(name, photoUrl) {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display: inline-flex; align-items: center; flex-shrink: 0;';
+    wrap.innerHTML = buildParticipantAvatarHtml(name, photoUrl);
+    return wrap;
+}
+
+function openEventAttendeesModal(eventId) {
+    const data = getEventsModalData();
+    const ev = data[String(eventId)];
+    const modal = document.getElementById('modal-event-attendees');
+    const titleEl = document.getElementById('attendees-modal-title');
+    const listEl = document.getElementById('attendees-modal-list');
+    if (!ev || !modal || !titleEl || !listEl) return;
+
+    titleEl.textContent = 'Inscritos Confirmados: ' + (ev.title || '');
+    listEl.replaceChildren();
+
+    const currentRole = {{ (current_user.role if current_user else '') | tojson }};
+    const currentUserId = {{ (current_user.sub|int if (current_user and current_user.sub) else 0) | tojson }};
+    const canRemove = (currentRole === 'ADMIN') || (currentRole === 'SENSEI' && ev.main_sensei_id === currentUserId);
+
+    const internalList = Array.isArray(ev.presences) ? ev.presences : [];
+    const externalList = Array.isArray(ev.external_participants) ? ev.external_participants : [];
+
+    if (internalList.length === 0 && externalList.length === 0) {
+        const emptyDiv = document.createElement('div');
+        emptyDiv.style.cssText = 'text-align: center; padding: 1.5rem; color: var(--text-muted); font-style: italic;';
+        emptyDiv.textContent = 'Nenhum participante confirmado ainda.';
+        listEl.appendChild(emptyDiv);
+        modal.classList.add('active');
+        return;
+    }
+
+    const renderRow = (name, belt, dojo, photoUrl, isExternal, removeAction) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; background: var(--bg-surface); padding: 0.65rem 0.85rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color);';
+
+        if (!isExternal) {
+            row.appendChild(createParticipantAvatarNode(name, photoUrl));
+        }
+
+        const info = document.createElement('div');
+        info.style.cssText = 'min-width: 0; flex: 1;';
+
+        const nameLine = document.createElement('div');
+        nameLine.style.cssText = 'font-weight: 700; color: var(--text-main); font-size: 0.92rem; display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;';
+        nameLine.appendChild(document.createTextNode(name || 'Participante'));
+
+        if (isExternal) {
+            const extBadge = document.createElement('span');
+            extBadge.className = 'badge badge-amber';
+            extBadge.style.fontSize = '0.68rem';
+            extBadge.textContent = 'Externo';
+            nameLine.appendChild(extBadge);
+        }
+
+        const metaLine = document.createElement('div');
+        metaLine.style.cssText = 'font-size: 0.78rem; color: var(--text-muted); margin-top: 0.15rem;';
+        const parts = [];
+        if (belt) parts.push('Graduação: ' + belt);
+        if (dojo) parts.push('Dojo: ' + dojo);
+        metaLine.textContent = parts.length > 0 ? parts.join(' • ') : 'RioAiki';
+
+        info.appendChild(nameLine);
+        info.appendChild(metaLine);
+        row.appendChild(info);
+
+        if (canRemove && removeAction) {
+            const rmForm = document.createElement('form');
+            rmForm.method = 'POST';
+            rmForm.action = removeAction;
+            rmForm.style.margin = '0';
+            const rmBtn = document.createElement('button');
+            rmBtn.type = 'submit';
+            rmBtn.className = 'btn btn-rose btn-sm';
+            rmBtn.textContent = 'Remover';
+            rmForm.appendChild(rmBtn);
+            row.appendChild(rmForm);
+        }
+
+        listEl.appendChild(row);
+    };
+
+    internalList.forEach(p => {
+        renderRow(p.user_name, p.user_belt, p.user_dojo, p.user_photo, false, p.id ? `/api/events/${ev.id}/presences/${p.id}/remove` : null);
+    });
+    externalList.forEach(ep => {
+        renderRow(ep.name, ep.belt_rank, ep.dojo, '', true, ep.id ? `/api/events/${ev.id}/external-participants/${ep.id}/remove` : null);
+    });
+
+    modal.classList.add('active');
+}
+
 function openEditEventModal(event) {
     const modal = document.getElementById('modal-edit-event');
     const form = document.getElementById('edit-event-form');
@@ -732,7 +847,8 @@ function openEditEventModal(event) {
 
     form.action = `/api/events/${event.id}/update`;
     document.getElementById('edit-event-title').value = event.title || '';
-    document.getElementById('edit-event-date-time').value = event.date_time || '';
+    const rawDt = String(event.date_time || '').trim().replace(' ', 'T');
+    document.getElementById('edit-event-date-time').value = rawDt.length >= 16 ? rawDt.slice(0, 16) : rawDt;
     document.getElementById('edit-event-price').value = event.price || 0.0;
     document.getElementById('edit-event-location').value = event.location || '';
     if (event.main_sensei_id) {
@@ -791,12 +907,11 @@ function openEditEventModal(event) {
             // Render Internal RioAiki Presences
             internalList.forEach(p => {
                 const isPresent = (p.status === 'ATTENDED' || p.status === 'CONFIRMED');
-                const pPhoto = safeImageUrl(p.user_photo, 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100');
                 const row = document.createElement('div');
                 row.style.cssText = 'display: flex; align-items: center; justify-content: space-between; background: var(--bg-surface); padding: 0.5rem 0.8rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color);';
                 row.innerHTML = `
                     <div style="display: flex; align-items: center; gap: 0.6rem;">
-                        <img src="${escapeHtml(pPhoto)}" style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 1px solid var(--accent-emerald);" alt="">
+                        ${buildParticipantAvatarHtml(p.user_name, p.user_photo)}
                         <div>
                             <strong style="color: white; font-size: 0.85rem; display: block; line-height: 1.2;">
                                 ${escapeHtml(p.user_name)} <span class="badge badge-cyan" style="font-size: 0.65rem; margin-left: 0.3rem;">RioAiki</span>
@@ -847,5 +962,17 @@ function openEditEventModal(event) {
     updateTaskAssignedDropdowns(modal);
     modal.classList.add('active');
 }
+
+function syncEventsGridColumns() {
+    document.querySelectorAll('.grid-columns-select[data-target-grid="grid-events"]').forEach(sel => {
+        if (typeof changeGridColumns === 'function') {
+            changeGridColumns('grid-events', sel);
+        }
+    });
+}
+
+document.addEventListener('DOMContentLoaded', syncEventsGridColumns);
+window.addEventListener('resize', syncEventsGridColumns);
 </script>
+<script id="events-modal-data" type="application/json">{{ events_modal_data | tojson }}</script>
 {% endblock %}

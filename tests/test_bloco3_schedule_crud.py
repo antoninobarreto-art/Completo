@@ -502,8 +502,8 @@ def test_update_event_preserves_tasks_and_external_participants():
         # 1. GET /events deve serializar is_present corretamente no payload do modal
         r_page = client.get("/events", cookies=admin_cookies)
         assert r_page.status_code == 200
-        assert "is_present: false" in r_page.text
-        assert "is_present: true" in r_page.text
+        assert '"is_present": false' in r_page.text
+        assert '"is_present": true' in r_page.text
         assert "${ep.is_present ? 'checked' : ''}" in r_page.text
 
         # 2. Edição de evento SEM campos de presença (chamada API parcial) deve preservar is_completed e is_present

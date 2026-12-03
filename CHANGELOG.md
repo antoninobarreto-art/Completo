@@ -5,6 +5,25 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.6.0] - 2026-12-03
+
+### Adicionado
+- **Status das Aulas e Diário de Sessão (`/schedule` e `/classes`)**: Adicionado controle de status da aula (`REALIZADO`, `CANCELADO`, `AGENDADO`), registro completo de diário de sessão e novos testes automatizados em `tests/test_schedule_session_diary.py`.
+- **Modais Globais RioAiki DOJOCHO (`app/templates/base.html`)**: Implementados modais globais customizados (`dojochoConfirm` e `dojochoAlert`) substituindo diálogos nativos do navegador em confirmações e avisos.
+- **Script de Comissionamento (`deploy.sh`) e Documentação (`README.md`)**: Adicionado script `deploy.sh` idempotente para VM Linux (Google Cloud com `tmux`, Uvicorn e Nginx) com backup automático de `rioaiki.db`, `git pull origin main --tags`, atualização de dependências, execução obrigatória de `pytest` e reinício limpo com validação HTTP; adicionado guia de **Versionamento & Comissionamento** no `README.md`.
+
+### Alterado / Refatorado
+- **Ordenação Alfabética e Filtro Padrão em `/management`**: Praticantes e senseis ordenados alfabeticamente por padrão, com filtro inicial configurado em **Ativos**.
+- **Modal de Edição, Cancelamento e Presença em `/events`**: Aprimorado o modal de edição/cancelamento/lista de presença e ocultado o bloco/contagem de `CONFIRMADOS` para o perfil `STUDENT` (coberto por `tests/test_events_tasks_visibility.py`).
+- **Isolamento por Perfil em `/classifieds` e `/finance`**: Reforçado o isolamento de visualização e ações conforme o perfil autenticado (`ADMIN`, `SENSEI`, `STUDENT`).
+- **Sincronização Imediata do Seletor de `COLUNAS`**: Sincronização responsiva imediata dos grids dinâmicos (`applyResponsiveGridColumns` e `syncAllDynamicGrids`) ao alternar o seletor de colunas ou redimensionar a janela.
+- **Atualização de Versão**: Versão atualizada para `2.6.0` em `app/version.py`, `app/main.py` (log de arranque e instância FastAPI), `app/templates/base.html` (`?v=2.6.0` e rodapé) e `README.md`.
+
+### Corrigido
+- **Tratamento de Imagens Órfãs (`/static/uploads/...`)**: Adicionado fallback via evento `onerror` nos templates para substituir automaticamente imagens ausentes (`404`) em `/static/uploads/events/` pela capa padrão de evento e avatares em `/static/uploads/photos/` pelo círculo de iniciais do usuário, eliminando ícones de imagem quebrada.
+
+---
+
 ## [2.5.2] - 02/12/2026
 
 ### Adicionado

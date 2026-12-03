@@ -57,9 +57,10 @@ def get_chart_data(start_date: str = None, end_date: str = None, dojo_id: int = 
             start_date_obj = (start_date_obj - datetime.timedelta(days=1)).replace(day=1)
         start_date = start_date_obj.strftime("%Y-%m")
         
-    # We will fetch all attendances joined with sessions in the date range
+    # We will fetch all attendances joined with realized sessions in the date range
     query = db.query(ClassSession.date, Attendance.user_id)\
               .join(Attendance, ClassSession.id == Attendance.session_id)\
+              .filter(ClassSession.status == "REALIZADO")\
               .filter(ClassSession.date >= f"{start_date}-01")\
               .filter(ClassSession.date <= f"{end_date}-31")
               
@@ -157,7 +158,7 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
                     joinedload(Attendance.session).joinedload(ClassSession.dojo),
                     joinedload(Attendance.session).joinedload(ClassSession.schedule),
                 )
-                .filter(Attendance.user_id == user_id)
+                .filter(Attendance.user_id == user_id, ClassSession.status == "REALIZADO")
                 .order_by(ClassSession.date.desc(), Attendance.id.desc())
                 .all()
             )

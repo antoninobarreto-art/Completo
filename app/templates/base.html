@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}🥋 DOJOCHO - RioAiki Gestão de Dojos{% endblock %}</title>
     <!-- Fonts & Style -->
-    <link rel="stylesheet" href="/static/css/style.css?v={{ system_version or '2.3.0' }}">
+    <link rel="stylesheet" href="/static/css/style.css?v={{ system_version or '2.6.0' }}">
     <!-- FontAwesome icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -172,14 +172,172 @@
             <div>&copy; 2026 RioAiki DOJOCHO - Sistema de Gerenciamento de Dojos de Aikido. Conformidade LGPD Garantida.</div>
             <div>
                 <span class="badge" style="background: rgba(6, 182, 212, 0.15); border: 1px solid var(--accent-cyan); color: var(--accent-cyan); font-size: 0.75rem; padding: 0.2rem 0.6rem; border-radius: 12px; font-weight: 600;">
-                    v{{ system_version or '2.3.0' }}
+                    v{{ system_version or '2.6.0' }}
                 </span>
             </div>
         </div>
     </footer>
 
+    <!-- MODAL GLOBAL DE CONFIRMAÇÃO E AVISO (RioAiki DOJOCHO) -->
+    <div class="modal-backdrop" id="dojocho-confirm-modal" style="z-index: 9999;">
+        <div class="modal-content" style="max-width: 440px;">
+            <div class="modal-header">
+                <h3 style="display: flex; align-items: center; gap: 0.6rem; font-size: 1.08rem;">
+                    <span style="width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, var(--primary), var(--accent-cyan)); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 0.9rem; font-weight: 800;">合</span>
+                    <span>RioAiki DOJOCHO</span>
+                </h3>
+                <button type="button" class="modal-close" id="dojocho-confirm-close" aria-label="Fechar">&times;</button>
+            </div>
+            <p id="dojocho-confirm-message" style="color: var(--text-main); font-size: 0.95rem; line-height: 1.55; margin: 0.25rem 0 1.4rem 0; white-space: pre-line;"></p>
+            <div style="display: flex; justify-content: flex-end; gap: 0.65rem;">
+                <button type="button" class="btn btn-secondary" id="dojocho-confirm-cancel">Cancelar</button>
+                <button type="button" class="btn btn-rose" id="dojocho-confirm-ok">Confirmar</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function () {
+        let activeResolve = null;
+
+        function closeDialog(result) {
+            const modal = document.getElementById('dojocho-confirm-modal');
+            if (modal) modal.classList.remove('active');
+            const resolver = activeResolve;
+            activeResolve = null;
+            if (resolver) resolver(result);
+        }
+
+        window.dojochoConfirm = function (message, options = {}) {
+            const modal = document.getElementById('dojocho-confirm-modal');
+            const msgEl = document.getElementById('dojocho-confirm-message');
+            const cancelBtn = document.getElementById('dojocho-confirm-cancel');
+            const okBtn = document.getElementById('dojocho-confirm-ok');
+            if (!modal || !msgEl || !cancelBtn || !okBtn) {
+                return Promise.resolve(false);
+            }
+
+            if (activeResolve) {
+                activeResolve(false);
+                activeResolve = null;
+            }
+
+            const alertOnly = Boolean(options.alertOnly);
+            const variant = options.variant || (alertOnly ? 'primary' : 'danger');
+            const confirmText = options.confirmText || (alertOnly ? 'OK' : 'Confirmar');
+            const cancelText = options.cancelText || 'Cancelar';
+
+            msgEl.textContent = String(message || '');
+            cancelBtn.textContent = cancelText;
+            cancelBtn.style.display = alertOnly ? 'none' : 'inline-flex';
+            okBtn.textContent = confirmText;
+
+            const btnClass = variant === 'primary' ? 'btn btn-primary' : (variant === 'emerald' ? 'btn btn-emerald' : 'btn btn-rose');
+            okBtn.className = btnClass;
+
+            modal.classList.add('active');
+            return new Promise(resolve => {
+                activeResolve = resolve;
+            });
+        };
+
+        window.dojochoAlert = function (message, options = {}) {
+            return window.dojochoConfirm(message, Object.assign({ alertOnly: true, confirmText: 'OK', variant: 'primary' }, options));
+        };
+
+        document.addEventListener('DOMContentLoaded', function () {
+            const modal = document.getElementById('dojocho-confirm-modal');
+            const closeBtn = document.getElementById('dojocho-confirm-close');
+            const cancelBtn = document.getElementById('dojocho-confirm-cancel');
+            const okBtn = document.getElementById('dojocho-confirm-ok');
+
+            if (closeBtn) closeBtn.addEventListener('click', () => closeDialog(false));
+            if (cancelBtn) cancelBtn.addEventListener('click', () => closeDialog(false));
+            if (okBtn) okBtn.addEventListener('click', () => closeDialog(true));
+            if (modal) {
+                modal.addEventListener('click', (e) => {
+                    if (e.target === modal) closeDialog(false);
+                });
+            }
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && modal && modal.classList.contains('active')) {
+                    closeDialog(false);
+                }
+            });
+        });
+
+        document.addEventListener('submit', async function (e) {
+            const form = e.target;
+            if (!(form instanceof HTMLFormElement)) return;
+            const msg = form.getAttribute('data-confirm');
+            if (!msg || form.dataset.confirmed === '1') return;
+            e.preventDefault();
+            const variant = form.getAttribute('data-confirm-variant') || 'danger';
+            const confirmText = form.getAttribute('data-confirm-ok') || 'Confirmar';
+            const ok = await window.dojochoConfirm(msg, { variant, confirmText });
+            if (ok) {
+                form.dataset.confirmed = '1';
+                form.submit();
+            }
+        });
+
+        window.applyResponsiveGridColumns = function (gridId, selectElement) {
+            const grid = document.getElementById(gridId);
+            if (!grid || !selectElement) return;
+            const count = Math.min(5, Math.max(1, parseInt(selectElement.value, 10) || 3));
+            grid.className = grid.className.replace(/\bgrid-cols-\d\b/g, '').replace(/\bcols-5\b/g, '').trim();
+            grid.classList.add(`grid-cols-${count}`);
+            if (count === 5) grid.classList.add('cols-5');
+
+            const mainContainer = document.querySelector('.main-container');
+            if (mainContainer) {
+                const activePane = grid.closest('.tab-pane');
+                if (!activePane || activePane.style.display !== 'none') {
+                    mainContainer.style.maxWidth = (count === 5) ? 'min(1760px, 98vw)' : '';
+                }
+            }
+
+            grid.style.display = 'grid';
+            grid.style.width = '100%';
+            grid.style.maxWidth = '100%';
+            grid.style.boxSizing = 'border-box';
+            grid.style.gap = (count === 5) ? '0.75rem' : '1.25rem';
+
+            const w = window.innerWidth;
+            let effective = count;
+            if (w < 768) {
+                effective = 1;
+            } else if (count === 5) {
+                if (w >= 1520) effective = 5;
+                else if (w >= 1320) effective = 4;
+                else if (w >= 1100) effective = 3;
+                else effective = 2;
+            } else if (count === 4) {
+                if (w >= 1320) effective = 4;
+                else if (w >= 1024) effective = 3;
+                else effective = 2;
+            } else if (count === 3) {
+                effective = (w >= 1024) ? 3 : 2;
+            }
+
+            grid.style.gridTemplateColumns = (effective === 1)
+                ? 'minmax(0, 1fr)'
+                : `repeat(${effective}, minmax(0, 1fr))`;
+        };
+
+        window.syncAllDynamicGrids = function () {
+            document.querySelectorAll('.grid-columns-select[data-target-grid]').forEach(sel => {
+                window.applyResponsiveGridColumns(sel.getAttribute('data-target-grid'), sel);
+            });
+        };
+
+        document.addEventListener('DOMContentLoaded', window.syncAllDynamicGrids);
+        window.addEventListener('resize', window.syncAllDynamicGrids);
+    })();
+    </script>
+
     <!-- APP SCRIPT -->
-    <script src="/static/js/app.js?v={{ system_version or '2.3.0' }}"></script>
+    <script src="/static/js/app.js?v={{ system_version or '2.6.0' }}"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

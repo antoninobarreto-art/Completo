@@ -21,6 +21,64 @@ def events_page(request: Request, db: Session = Depends(get_db)):
     events = db.query(Event).all()
     senseis = db.query(User).filter(User.role.in_(["SENSEI", "ADMIN"])).all()
     all_users = db.query(User).all()
+    current_user = getattr(request.state, "user", None)
+
+    registered_event_ids: set[int] = set()
+    if current_user and current_user.get("sub") and str(current_user.get("sub")).isdigit():
+        uid = int(current_user.get("sub"))
+        registered_event_ids = {
+            p.event_id
+            for p in db.query(EventPresence).filter(EventPresence.user_id == uid).all()
+        }
+
+    is_staff = bool(current_user and current_user.get("role") in ["ADMIN", "SENSEI"])
+
+    events_modal_data: dict[str, dict] = {}
+    for ev in events:
+        events_modal_data[str(ev.id)] = {
+            "id": ev.id,
+            "title": ev.title or "",
+            "date_time": ev.date_time or "",
+            "location": ev.location or "",
+            "main_sensei_id": ev.main_sensei_id,
+            "assistant_senseis": ev.assistant_senseis or "",
+            "description": ev.description or "",
+            "price": float(ev.price or 0.0),
+            "photo_url": ev.photo_url or "",
+            "tasks": [
+                {
+                    "id": t.id,
+                    "description": t.description or "",
+                    "due_date": t.due_date or "",
+                    "assigned_user_id": t.assigned_user_id,
+                    "is_completed": bool(t.is_completed),
+                }
+                for t in ev.tasks
+            ] if is_staff else [],
+            "presences": [
+                {
+                    "id": p.id,
+                    "user_id": p.user_id,
+                    "user_name": p.user.name if p.user else "Participante",
+                    "user_belt": p.user.belt_rank if p.user else "",
+                    "user_photo": (p.user.photo_url or "") if p.user else "",
+                    "user_dojo": p.user.dojo.name if (p.user and p.user.dojo) else "",
+                    "status": p.status or "CONFIRMED",
+                }
+                for p in ev.presences
+            ] if is_staff else [],
+            "external_participants": [
+                {
+                    "id": ep.id,
+                    "name": ep.name or "",
+                    "dojo": ep.dojo or "",
+                    "association": ep.association or "",
+                    "belt_rank": ep.belt_rank or "",
+                    "is_present": bool(ep.is_present),
+                }
+                for ep in ev.external_participants
+            ] if is_staff else [],
+        }
 
     pending_guests_count = db.query(GuestApproval).filter(GuestApproval.status == "PENDING").count()
     pending_classifieds_count = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").count()
@@ -28,11 +86,13 @@ def events_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request=request, name="page5_events.html", context={
         "active_page": "events",
         "events": events,
+        "events_modal_data": events_modal_data,
+        "registered_event_ids": registered_event_ids,
         "senseis": senseis,
         "all_users": all_users,
         "pending_guests_count": pending_guests_count,
         "pending_classifieds_count": pending_classifieds_count,
-        "current_user": getattr(request.state, "user", None)
+        "current_user": current_user
     })
 
 @router.post("/api/events/create")
@@ -174,6 +234,113 @@ def register_event(event_id: int, request: Request, db: Session = Depends(get_db
         db.commit()
 
     return RedirectResponse(url="/events", status_code=303)
+
+
+@router.post("/api/events/{event_id}/cancel")
+def cancel_event_registration(event_id: int, request: Request, db: Session = Depends(get_db)):
+    current_user = getattr(request.state, "user", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Não autenticado.")
+
+    user_id = int(current_user.get("sub"))
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Evento não encontrado")
+
+    db.query(EventPresence).filter(
+        EventPresence.event_id == event_id,
+        EventPresence.user_id == user_id
+    ).delete(synchronize_session=False)
+    db.commit()
+
+    return RedirectResponse(url="/events", status_code=303)
+
+
+@router.get("/api/events/{event_id}/attendees")
+def get_event_attendees(event_id: int, request: Request, db: Session = Depends(get_db)):
+    current_user = getattr(request.state, "user", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Não autenticado.")
+    if current_user.get("role") not in ["ADMIN", "SENSEI"]:
+        raise HTTPException(status_code=403, detail="Acesso negado. Apenas Senseis e Administradores podem visualizar a lista de inscritos.")
+
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Evento não encontrado.")
+
+    return JSONResponse({
+        "event_id": event.id,
+        "title": event.title,
+        "presences": [
+            {
+                "id": p.id,
+                "user_id": p.user_id,
+                "user_name": p.user.name if p.user else "Participante",
+                "user_belt": p.user.belt_rank if p.user else "",
+                "user_photo": (p.user.photo_url or "") if p.user else "",
+                "user_dojo": p.user.dojo.name if (p.user and p.user.dojo) else "",
+                "status": p.status or "CONFIRMED",
+            }
+            for p in event.presences
+        ],
+        "external_participants": [
+            {
+                "id": ep.id,
+                "name": ep.name or "",
+                "dojo": ep.dojo or "",
+                "association": ep.association or "",
+                "belt_rank": ep.belt_rank or "",
+                "is_present": bool(ep.is_present),
+            }
+            for ep in event.external_participants
+        ],
+    })
+
+
+@router.post("/api/events/{event_id}/presences/{presence_id}/remove")
+def remove_event_presence(event_id: int, presence_id: int, request: Request, db: Session = Depends(get_db)):
+    current_user = getattr(request.state, "user", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Não autenticado.")
+
+    user_role = current_user.get("role")
+    user_id = int(current_user.get("sub"))
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Evento não encontrado.")
+
+    if user_role != "ADMIN" and (user_role != "SENSEI" or event.main_sensei_id != user_id):
+        raise HTTPException(status_code=403, detail="Acesso negado para remover inscritos deste evento.")
+
+    db.query(EventPresence).filter(
+        EventPresence.id == presence_id,
+        EventPresence.event_id == event_id
+    ).delete(synchronize_session=False)
+    db.commit()
+    return RedirectResponse(url=f"/events#event-{event_id}", status_code=303)
+
+
+@router.post("/api/events/{event_id}/external-participants/{ext_id}/remove")
+def remove_event_external_participant(event_id: int, ext_id: int, request: Request, db: Session = Depends(get_db)):
+    current_user = getattr(request.state, "user", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Não autenticado.")
+
+    user_role = current_user.get("role")
+    user_id = int(current_user.get("sub"))
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Evento não encontrado.")
+
+    if user_role != "ADMIN" and (user_role != "SENSEI" or event.main_sensei_id != user_id):
+        raise HTTPException(status_code=403, detail="Acesso negado para remover participantes deste evento.")
+
+    db.query(EventExternalParticipant).filter(
+        EventExternalParticipant.id == ext_id,
+        EventExternalParticipant.event_id == event_id
+    ).delete(synchronize_session=False)
+    db.commit()
+    return RedirectResponse(url=f"/events#event-{event_id}", status_code=303)
 
 @router.post("/api/events/{event_id}/delete")
 def delete_event(event_id: int, request: Request, db: Session = Depends(get_db)):
@@ -414,6 +581,8 @@ def toggle_event_task(event_id: int, task_id: int, request: Request, db: Session
     current_user = getattr(request.state, "user", None)
     if not current_user:
         raise HTTPException(status_code=401, detail="Não autenticado.")
+    if current_user.get("role") not in ["ADMIN", "SENSEI"]:
+        raise HTTPException(status_code=403, detail="Acesso negado. Alunos não podem alterar tarefas da organização.")
 
     task = db.query(EventTask).filter(EventTask.id == task_id, EventTask.event_id == event_id).first()
     if not task:
@@ -439,6 +608,8 @@ def delete_event_task(event_id: int, task_id: int, request: Request, db: Session
     current_user = getattr(request.state, "user", None)
     if not current_user:
         raise HTTPException(status_code=401, detail="Não autenticado.")
+    if current_user.get("role") not in ["ADMIN", "SENSEI"]:
+        raise HTTPException(status_code=403, detail="Acesso negado. Alunos não podem excluir tarefas da organização.")
 
     task = db.query(EventTask).filter(EventTask.id == task_id, EventTask.event_id == event_id).first()
     if not task:

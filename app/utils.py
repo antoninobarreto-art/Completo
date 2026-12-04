@@ -110,6 +110,21 @@ def decode_and_validate_image(base64_data: str, max_size: int):
     return raw, ext
 
 
+def sanitize_photo_url(url: str | None) -> str | None:
+    """Aceita apenas caminhos relativos seguros ('/...', exceto '//') ou URLs http(s)://."""
+    if not url:
+        return None
+    cleaned = str(url).strip()
+    if not cleaned:
+        return None
+    lower = cleaned.lower()
+    if cleaned.startswith("/") and not cleaned.startswith("//"):
+        return cleaned
+    if lower.startswith("http://") or lower.startswith("https://"):
+        return cleaned
+    return None
+
+
 def get_required_attendances(belt_rank: str) -> int:
     """
     Retorna o número mínimo de treinos necessários para o exame de faixa.

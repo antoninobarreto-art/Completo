@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.database import get_db
 from app.models import Dojo, User, ClassSchedule, ClassSession, ClassSessionExternalGuest, Attendance, GuestApproval, Classified
+from app.security.rbac import can_manage_dojo, get_instructor_dojo_ids, get_sensei_allowed_dojo_ids
 from app.utils import format_date_br, validate_image_upload, validate_doc_upload, get_required_attendances
 from app.version import VERSION
 
@@ -51,19 +52,8 @@ def _resolve_week_bounds(week_start: str | None) -> tuple[datetime.date, datetim
 
 
 def _get_sensei_allowed_dojo_ids(current_user: dict, db: Session) -> set[int]:
-    """Retorna todos os IDs de dojos sob responsabilidade ou vínculo do Sensei."""
-    user_id = int(current_user.get("sub"))
-    allowed: set[int] = set()
-    jwt_dojo_id = current_user.get("dojo_id")
-    if jwt_dojo_id is not None and str(jwt_dojo_id).isdigit():
-        allowed.add(int(jwt_dojo_id))
-    db_sensei = db.query(User).filter(User.id == user_id).first()
-    if db_sensei and db_sensei.dojo_id:
-        allowed.add(db_sensei.dojo_id)
-    managed_dojos = db.query(Dojo.id).filter(Dojo.responsible_sensei_id == user_id).all()
-    for (d_id,) in managed_dojos:
-        allowed.add(d_id)
-    return allowed
+    """Wrapper de compatibilidade para resolução de dojos do Sensei."""
+    return get_sensei_allowed_dojo_ids(current_user, db)
 
 
 @router.get("/schedule")
@@ -72,10 +62,11 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
     if current_user and current_user.get("role") == "STUDENT":
         return RedirectResponse(url="/", status_code=303)
 
-    dojos = db.query(Dojo).all()
-    schedules = db.query(ClassSchedule).all()
-    senseis = db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN"]), User.is_sensei == True)).all()
-    students = db.query(User).filter(User.role == "STUDENT", User.is_active == True).all()
+    current_role = current_user.get("role") if current_user else None
+    all_dojos = db.query(Dojo).all()
+    all_schedules = db.query(ClassSchedule).all()
+    senseis = db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN", "INSTRUCTOR"]), User.is_sensei == True)).all()
+    all_students = db.query(User).filter(User.role == "STUDENT", User.is_active == True).all()
 
     today_sp = _today_sao_paulo()
     monday, sunday = _resolve_week_bounds(week_start)
@@ -87,25 +78,56 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
     current_week_start_iso = (today_sp - datetime.timedelta(days=today_sp.weekday())).isoformat()
     week_range_label = f"{monday.strftime('%d/%m/%Y')} até {sunday.strftime('%d/%m/%Y')}"
 
-    week_sessions = (
-        db.query(ClassSession)
-        .options(joinedload(ClassSession.attendances), joinedload(ClassSession.external_guests))
-        .filter(ClassSession.date >= week_start_iso, ClassSession.date <= week_end_iso)
-        .order_by(ClassSession.id.desc())
-        .all()
-    )
+    if current_role == "INSTRUCTOR":
+        allowed_dojo_ids = set(get_instructor_dojo_ids(db, int(current_user.get("sub"))))
+        dojos = [d for d in all_dojos if d.id in allowed_dojo_ids]
+        manageable_dojos = dojos
+        schedules = [s for s in all_schedules if s.dojo_id in allowed_dojo_ids]
+        approved_guest_student_ids = {
+            row[0]
+            for row in db.query(GuestApproval.student_id)
+            .filter(GuestApproval.status == "APPROVED", GuestApproval.target_dojo_id.in_(allowed_dojo_ids))
+            .all()
+        } if allowed_dojo_ids else set()
+        students = [
+            st for st in all_students
+            if (st.dojo_id in allowed_dojo_ids) or (st.id in approved_guest_student_ids)
+        ]
+        week_sessions = (
+            db.query(ClassSession)
+            .options(joinedload(ClassSession.attendances), joinedload(ClassSession.external_guests))
+            .filter(
+                ClassSession.date >= week_start_iso,
+                ClassSession.date <= week_end_iso,
+                ClassSession.dojo_id.in_(allowed_dojo_ids),
+            )
+            .order_by(ClassSession.id.desc())
+            .all()
+            if allowed_dojo_ids
+            else []
+        )
+    else:
+        dojos = all_dojos
+        schedules = all_schedules
+        students = all_students
+        week_sessions = (
+            db.query(ClassSession)
+            .options(joinedload(ClassSession.attendances), joinedload(ClassSession.external_guests))
+            .filter(ClassSession.date >= week_start_iso, ClassSession.date <= week_end_iso)
+            .order_by(ClassSession.id.desc())
+            .all()
+        )
+        if current_role == "SENSEI":
+            allowed_dojo_ids = _get_sensei_allowed_dojo_ids(current_user, db)
+            manageable_dojos = [d for d in dojos if d.id in allowed_dojo_ids]
+        else:
+            allowed_dojo_ids = {d.id for d in dojos}
+            manageable_dojos = dojos
 
     active_students_by_dojo: dict[int, int] = {}
-    for st in students:
+    for st in all_students:
         if st.dojo_id is not None:
             active_students_by_dojo[st.dojo_id] = active_students_by_dojo.get(st.dojo_id, 0) + 1
-
-    if current_user and current_user.get("role") == "SENSEI":
-        allowed_dojo_ids = _get_sensei_allowed_dojo_ids(current_user, db)
-        manageable_dojos = [d for d in dojos if d.id in allowed_dojo_ids]
-    else:
-        allowed_dojo_ids = {d.id for d in dojos}
-        manageable_dojos = dojos
 
     # Map color stripes per dojo ID to replicate image model
     color_map = {
@@ -223,7 +245,7 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
 def create_schedule(
     request: Request,
     dojo_id: int = Form(...),
-    instructor_sensei_id: int = Form(...),
+    instructor_sensei_id: int = Form(None),
     weekday: str = Form(...),
     start_time: str = Form(...),
     end_time: str = Form(...),
@@ -232,21 +254,21 @@ def create_schedule(
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
-    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
-        raise HTTPException(status_code=403, detail="Apenas Senseis e Administradores podem cadastrar turmas e horários.")
+    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI", "INSTRUCTOR"]:
+        raise HTTPException(status_code=403, detail="Apenas Senseis, Instrutores e Administradores podem cadastrar turmas e horários.")
 
     dojo = db.query(Dojo).filter(Dojo.id == dojo_id).first()
     if not dojo:
         raise HTTPException(status_code=404, detail="Dojo não encontrado.")
 
-    if current_user.get("role") == "SENSEI":
-        allowed_dojos = _get_sensei_allowed_dojo_ids(current_user, db)
-        if dojo_id not in allowed_dojos:
-            raise HTTPException(status_code=403, detail="Senseis só podem criar horários para o próprio dojo.")
+    if not can_manage_dojo(db, current_user, dojo_id):
+        raise HTTPException(status_code=403, detail="Você só pode criar horários para os dojos vinculados ao seu perfil.")
+
+    resolved_instructor_id = instructor_sensei_id or dojo.responsible_sensei_id or int(current_user.get("sub"))
 
     new_schedule = ClassSchedule(
         dojo_id=dojo_id,
-        instructor_sensei_id=instructor_sensei_id,
+        instructor_sensei_id=resolved_instructor_id,
         weekday=weekday,
         start_time=start_time,
         end_time=end_time,
@@ -262,7 +284,7 @@ def update_schedule(
     schedule_id: int,
     request: Request,
     dojo_id: int = Form(...),
-    instructor_sensei_id: int = Form(...),
+    instructor_sensei_id: int = Form(None),
     weekday: str = Form(...),
     start_time: str = Form(...),
     end_time: str = Form(...),
@@ -270,8 +292,8 @@ def update_schedule(
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
-    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
-        raise HTTPException(status_code=403, detail="Apenas Senseis e Administradores podem alterar horários da grade.")
+    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI", "INSTRUCTOR"]:
+        raise HTTPException(status_code=403, detail="Apenas Senseis, Instrutores e Administradores podem alterar horários da grade.")
 
     schedule = db.query(ClassSchedule).filter(ClassSchedule.id == schedule_id).first()
     if not schedule:
@@ -281,13 +303,12 @@ def update_schedule(
     if not target_dojo:
         raise HTTPException(status_code=404, detail="Dojo não encontrado.")
 
-    if current_user.get("role") == "SENSEI":
-        allowed_dojos = _get_sensei_allowed_dojo_ids(current_user, db)
-        if schedule.dojo_id not in allowed_dojos or dojo_id not in allowed_dojos:
-            raise HTTPException(status_code=403, detail="Senseis só podem editar horários do próprio dojo.")
+    if not can_manage_dojo(db, current_user, schedule.dojo_id) or not can_manage_dojo(db, current_user, dojo_id):
+        raise HTTPException(status_code=403, detail="Você só pode editar horários dos dojos vinculados ao seu perfil.")
 
     schedule.dojo_id = dojo_id
-    schedule.instructor_sensei_id = instructor_sensei_id
+    if instructor_sensei_id is not None:
+        schedule.instructor_sensei_id = instructor_sensei_id
     schedule.weekday = weekday
     schedule.start_time = start_time
     schedule.end_time = end_time
@@ -299,17 +320,15 @@ def update_schedule(
 @router.post("/api/schedules/{schedule_id}/delete")
 def delete_schedule(schedule_id: int, request: Request, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
-    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
-        raise HTTPException(status_code=403, detail="Apenas Senseis e Administradores podem excluir horários da grade.")
+    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI", "INSTRUCTOR"]:
+        raise HTTPException(status_code=403, detail="Apenas Senseis, Instrutores e Administradores podem excluir horários da grade.")
 
     schedule = db.query(ClassSchedule).filter(ClassSchedule.id == schedule_id).first()
     if not schedule:
         raise HTTPException(status_code=404, detail="Horário não encontrado.")
 
-    if current_user.get("role") == "SENSEI":
-        allowed_dojos = _get_sensei_allowed_dojo_ids(current_user, db)
-        if schedule.dojo_id not in allowed_dojos:
-            raise HTTPException(status_code=403, detail="Senseis só podem excluir horários do próprio dojo.")
+    if not can_manage_dojo(db, current_user, schedule.dojo_id):
+        raise HTTPException(status_code=403, detail="Você só pode excluir horários dos dojos vinculados ao seu perfil.")
 
     # Preserva sessões históricas desvinculando schedule_id antes de remover o horário
     db.query(ClassSession).filter(ClassSession.schedule_id == schedule_id).update(
@@ -364,14 +383,14 @@ async def create_session_attendance(
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
-    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
-        raise HTTPException(status_code=403, detail="Apenas Senseis e Administradores podem registrar aulas e presenças.")
+    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI", "INSTRUCTOR"]:
+        raise HTTPException(status_code=403, detail="Apenas Senseis, Instrutores e Administradores podem registrar aulas e presenças.")
 
     schedule = db.query(ClassSchedule).filter(ClassSchedule.id == schedule_id).first()
     if not schedule:
         return RedirectResponse(url="/schedule", status_code=303)
 
-    if current_user.get("role") == "SENSEI" and schedule.dojo_id not in _get_sensei_allowed_dojo_ids(current_user, db):
+    if not can_manage_dojo(db, current_user, schedule.dojo_id):
         raise HTTPException(status_code=403, detail="Acesso negado. Você só pode registrar aulas nos horários dos seus dojos.")
 
     target_status = (status or "REALIZADO").strip().upper()

@@ -32,6 +32,42 @@ def _ensure_class_session_status_column():
             conn.execute(text("ALTER TABLE class_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'REALIZADO'"))
 
 
+def _ensure_sprint1_schema(target_engine=None):
+    """Migração segura e idempotente da Sprint 1 (v2.7.0) sem apagar dados existentes."""
+    bind_engine = target_engine or engine
+    with bind_engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS dojo_instructors (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    dojo_id INTEGER NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, dojo_id),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (dojo_id) REFERENCES dojos(id) ON DELETE CASCADE
+                )
+                """
+            )
+        )
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_dojo_instructors_user_id ON dojo_instructors (user_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_dojo_instructors_dojo_id ON dojo_instructors (dojo_id)"))
+
+        event_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(events)")).fetchall()]
+        if event_cols:
+            if "created_by_user_id" not in event_cols:
+                conn.execute(
+                    text("ALTER TABLE events ADD COLUMN created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
+                )
+            if "dojo_id" not in event_cols:
+                conn.execute(
+                    text("ALTER TABLE events ADD COLUMN dojo_id INTEGER REFERENCES dojos(id) ON DELETE SET NULL")
+                )
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_events_created_by_user_id ON events (created_by_user_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_events_dojo_id ON events (dojo_id)"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Iniciando {SYSTEM_NAME} - Versão: v{VERSION}")
@@ -57,6 +93,7 @@ async def lifespan(app: FastAPI):
         logger.info("Database rioaiki.db found. Ensuring tables...")
         Base.metadata.create_all(bind=engine)
     _ensure_class_session_status_column()
+    _ensure_sprint1_schema(engine)
     yield
 
 app = FastAPI(

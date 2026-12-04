@@ -6,6 +6,7 @@ import os
 import uuid
 from app.database import get_db
 from app.models import Classified, User, GuestApproval
+from app.security.rbac import can_moderate_events_and_classifieds
 from app.utils import validate_image_upload, decode_and_validate_image
 from app.version import VERSION
 
@@ -28,7 +29,7 @@ def classifieds_page(request: Request, db: Session = Depends(get_db)):
         .all()
     )
 
-    if user_role in ("ADMIN", "SENSEI"):
+    if can_moderate_events_and_classifieds(current_user):
         pending_classifieds = (
             db.query(Classified)
             .options(joinedload(Classified.author).joinedload(User.dojo))
@@ -100,7 +101,7 @@ async def create_classified(
         parsed_price = 0.0
 
     author = db.query(User).filter(User.id == parsed_author_id).first()
-    initial_status = "APPROVED" if (author and author.role in ["SENSEI", "ADMIN"]) else "PENDING_SENSEI"
+    initial_status = "APPROVED" if (author and author.role in ["SENSEI", "ADMIN", "INSTRUCTOR"]) else "PENDING_SENSEI"
 
     final_photo_url = photo_url
     upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads", "classifieds")
@@ -217,9 +218,8 @@ async def update_classified_status(
     if not current_user:
         return JSONResponse({"error": "Não autenticado"}, status_code=401)
 
-    user_role = current_user.get("role")
-    if user_role not in ["ADMIN", "SENSEI"]:
-        return JSONResponse({"error": "Acesso negado. Apenas Senseis e Administradores podem aprovar ou reprovar anúncios."}, status_code=403)
+    if not can_moderate_events_and_classifieds(current_user):
+        return JSONResponse({"error": "Acesso negado. Apenas Senseis, Instrutores e Administradores podem aprovar ou reprovar anúncios."}, status_code=403)
 
     if not status:
         status = request.query_params.get("status")
@@ -227,12 +227,16 @@ async def update_classified_status(
     if not status:
         return JSONResponse({"error": "Status não fornecido"}, status_code=400)
 
+    normalized_status = status.strip().upper()
+    if normalized_status not in {"APPROVED", "REJECTED", "PENDING_SENSEI"}:
+        return JSONResponse({"error": "Status inválido. Use APPROVED, REJECTED ou PENDING_SENSEI."}, status_code=400)
+
     item = db.query(Classified).filter(Classified.id == classified_id).first()
     if not item:
         return JSONResponse({"error": "Anúncio não encontrado"}, status_code=404)
 
-    item.status = status
-    if status == "REJECTED":
+    item.status = normalized_status
+    if normalized_status == "REJECTED":
         item.rejection_reason = rejection_reason or "Anúncio não atende aos requisitos do dojo."
     else:
         item.rejection_reason = None

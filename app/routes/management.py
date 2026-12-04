@@ -10,11 +10,16 @@ import uuid
 
 from app.database import get_db
 from app.models import (
-    Dojo, User, GuestApproval, Classified, Attendance,
+    Dojo, DojoInstructor, User, GuestApproval, Classified, Attendance,
     ClassSession, ClassSessionExternalGuest, ClassSchedule, FinancialTransaction,
     Event, EventPresence, EventTask
 )
-from app.routes.financial import get_sensei_allowed_dojo_ids
+from app.security.rbac import (
+    get_instructor_dojo_ids,
+    get_sensei_allowed_dojo_ids,
+    can_manage_dojo,
+    sync_instructor_dojo_links,
+)
 from app.security.auth import hash_password
 from app.utils import format_date_br, validate_image_upload, decode_and_validate_image, get_required_attendances
 from app.version import VERSION
@@ -35,24 +40,40 @@ def can_manage_student(current_user_dict: dict, target_user: User, db: Session) 
         return False
     role = current_user_dict.get("role")
     current_id = int(current_user_dict.get("sub"))
-    
+
     if role == "ADMIN":
         return True
-    
+
+    if role == "INSTRUCTOR":
+        # Instrutor nunca pode editar/gerenciar contas ADMIN ou SENSEI
+        if target_user.role in ("ADMIN", "SENSEI"):
+            return False
+        if current_id == target_user.id:
+            return True
+        if target_user.role == "STUDENT":
+            inst_dojo_ids = get_instructor_dojo_ids(db, current_id)
+            return bool(target_user.dojo_id is not None and target_user.dojo_id in inst_dojo_ids)
+        return False
+
     # Próprio usuário editando seu perfil
     if current_id == target_user.id:
         return True
 
     if role == "SENSEI":
-        sensei_db = db.query(User).filter(User.id == current_id).first()
+        allowed = get_sensei_allowed_dojo_ids(current_user_dict, db)
         # Sensei edita/visualiza alunos sob sua supervisão ou do seu dojo
         if target_user.role == "STUDENT":
             if target_user.supervisor_sensei_id == current_id:
                 return True
-            if sensei_db and target_user.dojo_id and target_user.dojo_id == sensei_db.dojo_id:
+            if target_user.dojo_id and target_user.dojo_id in allowed:
                 return True
             if target_user.dojo and target_user.dojo.responsible_sensei_id == current_id:
                 return True
+        elif target_user.role == "INSTRUCTOR":
+            if target_user.dojo_id and target_user.dojo_id in allowed:
+                return True
+            inst_links = get_instructor_dojo_ids(db, target_user.id)
+            return any(d_id in allowed for d_id in inst_links)
     return False
 
 def _normalize_sort_name(name: str | None) -> str:
@@ -76,19 +97,54 @@ def _build_management_redirect_url(tab: str | None = None, dojo_id: str | int | 
 @router.get("/management")
 def management_page(request: Request, tab: str = None, dojo_id: str = None, status: str = None, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
-    if not current_user or current_user.get("role") == "STUDENT":
+    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI", "INSTRUCTOR"]:
         return RedirectResponse(url="/", status_code=303)
 
-    dojos = db.query(Dojo).all()
-    users = db.query(User).all()
-    senseis = sorted(
-        db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN"]), User.is_sensei == True)).all(),
+    current_role = current_user.get("role")
+    all_dojos = db.query(Dojo).all()
+    all_users = db.query(User).all()
+    users_by_id = {u.id: u for u in all_users}
+
+    instructor_links = db.query(DojoInstructor).all()
+    instructor_dojos_map: dict[int, list[int]] = {}
+    dojo_instructors_map: dict[int, list[int]] = {}
+    for link in instructor_links:
+        instructor_dojos_map.setdefault(link.user_id, []).append(link.dojo_id)
+        dojo_instructors_map.setdefault(link.dojo_id, []).append(link.user_id)
+
+    dojo_linked_instructors_map: dict[int, list[User]] = {}
+    for d_id, uids in dojo_instructors_map.items():
+        linked_users = [users_by_id[uid] for uid in uids if uid in users_by_id]
+        linked_users.sort(key=lambda u: (_normalize_sort_name(u.name), u.id or 0))
+        dojo_linked_instructors_map[d_id] = linked_users
+
+    all_senseis = sorted(
+        db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN", "INSTRUCTOR"]), User.is_sensei == True)).all(),
         key=lambda u: (_normalize_sort_name(u.name), u.id or 0),
     )
-    students = sorted(
+    all_students = sorted(
         db.query(User).filter(User.role == "STUDENT", User.is_sensei != True).all(),
         key=lambda u: (_normalize_sort_name(u.name), u.id or 0),
     )
+    all_instructors = sorted(
+        [u for u in all_users if u.role == "INSTRUCTOR"],
+        key=lambda u: (_normalize_sort_name(u.name), u.id or 0),
+    )
+
+    if current_role == "INSTRUCTOR":
+        cur_id = int(current_user.get("sub"))
+        inst_dojo_ids = set(get_instructor_dojo_ids(db, cur_id))
+        dojos = [d for d in all_dojos if d.id in inst_dojo_ids]
+        students = [s for s in all_students if s.dojo_id in inst_dojo_ids]
+        resp_sensei_ids = {d.responsible_sensei_id for d in dojos if d.responsible_sensei_id}
+        linked_inst_ids = {uid for d in dojos for uid in dojo_instructors_map.get(d.id, [])} | {cur_id}
+        senseis = [u for u in all_senseis if u.id in resp_sensei_ids or u.id in linked_inst_ids]
+        users = all_users
+    else:
+        dojos = all_dojos
+        students = all_students
+        senseis = all_senseis
+        users = all_users
 
     pending_guests_count = db.query(GuestApproval).filter(GuestApproval.status == "PENDING").count()
     pending_classifieds_count = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").count()
@@ -115,6 +171,19 @@ def management_page(request: Request, tab: str = None, dojo_id: str = None, stat
     if is_admin(current_user):
         def can_view_health(target) -> bool:
             return True
+    elif current_role == "INSTRUCTOR":
+        cur_id = int(current_user.get("sub"))
+        sensei_allowed_dojo_ids = set(get_instructor_dojo_ids(db, cur_id))
+        sensei_managed_dojos = [d for d in dojos if d.id in sensei_allowed_dojo_ids]
+        if sensei_managed_dojos:
+            default_sensei_dojo_id = sensei_managed_dojos[0].id
+
+        def can_view_health(target) -> bool:
+            if target.id == cur_id:
+                return True
+            if target.role != "STUDENT":
+                return False
+            return bool(target.dojo_id is not None and target.dojo_id in sensei_allowed_dojo_ids)
     else:
         cur_id = int(current_user.get("sub"))
         sensei_db = db.query(User).filter(User.id == cur_id).first()
@@ -148,11 +217,11 @@ def management_page(request: Request, tab: str = None, dojo_id: str = None, stat
     elif clean_tab == "dojos":
         initial_tab = "dojos"
     else:
-        initial_tab = "alunos" if current_user.get("role") == "SENSEI" else "dojos"
+        initial_tab = "alunos" if current_role in ("SENSEI", "INSTRUCTOR") else "dojos"
 
     if dojo_id is not None and dojo_id.strip():
         selected_student_dojo_id = dojo_id.strip()
-    elif current_user.get("role") == "SENSEI" and default_sensei_dojo_id is not None:
+    elif current_role in ("SENSEI", "INSTRUCTOR") and default_sensei_dojo_id is not None:
         selected_student_dojo_id = str(default_sensei_dojo_id)
     else:
         selected_student_dojo_id = "all"
@@ -173,10 +242,15 @@ def management_page(request: Request, tab: str = None, dojo_id: str = None, stat
     return templates.TemplateResponse(request=request, name="page2_management.html", context={
         "active_page": "management",
         "dojos": dojos,
+        "all_dojos": all_dojos,
         "users": users,
         "senseis": senseis,
+        "all_instructors": all_instructors,
         "students": students,
         "student_attendance_counts": student_attendance_counts,
+        "instructor_dojos_map": instructor_dojos_map,
+        "dojo_instructors_map": dojo_instructors_map,
+        "dojo_linked_instructors_map": dojo_linked_instructors_map,
         "sensei_managed_dojos": sensei_managed_dojos,
         "sensei_allowed_dojo_ids": sensei_allowed_dojo_ids,
         "default_sensei_dojo_id": default_sensei_dojo_id,
@@ -221,11 +295,24 @@ async def create_user(
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
-    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
+    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI", "INSTRUCTOR"]:
         raise HTTPException(status_code=403, detail="Acesso negado.")
 
-    if current_user.get("role") == "SENSEI" and role != "STUDENT":
-        raise HTTPException(status_code=403, detail="Senseis só podem cadastrar Alunos.")
+    current_role = current_user.get("role")
+    current_id = int(current_user.get("sub"))
+    role = (role or "STUDENT").strip().upper()
+    if role == "ALUNO":
+        role = "STUDENT"
+    if role not in {"ADMIN", "SENSEI", "INSTRUCTOR", "STUDENT"}:
+        return JSONResponse({"error": "Perfil de acesso inválido."}, status_code=400)
+
+    form_data = await request.form()
+    raw_inst_dojos = [int(x) for x in form_data.getlist("instructor_dojo_ids") if str(x).strip().isdigit()]
+
+    if current_role == "INSTRUCTOR" and role != "STUDENT":
+        raise HTTPException(status_code=403, detail="Instrutores só podem cadastrar Alunos.")
+    if current_role == "SENSEI" and role not in ("STUDENT", "INSTRUCTOR"):
+        raise HTTPException(status_code=403, detail="Senseis só podem cadastrar Alunos ou Instrutores.")
 
     clean_email = (email or "").strip()
     if not clean_email:
@@ -238,10 +325,25 @@ async def create_user(
     parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else None
     parsed_supervisor_id = int(supervisor_sensei_id) if supervisor_sensei_id and str(supervisor_sensei_id).isdigit() else None
 
-    # Sensei so cadastra alunos nos proprios dojos (isolamento entre dojos)
-    if current_user.get("role") == "SENSEI" and parsed_dojo_id is not None:
-        if parsed_dojo_id not in get_sensei_allowed_dojo_ids(current_user, db):
+    if current_role == "INSTRUCTOR":
+        inst_dojos = get_instructor_dojo_ids(db, current_id)
+        if parsed_dojo_id is None or parsed_dojo_id not in inst_dojos:
+            raise HTTPException(status_code=403, detail="Instrutores só podem cadastrar alunos nos dojos vinculados.")
+    elif current_role == "SENSEI":
+        sensei_allowed = get_sensei_allowed_dojo_ids(current_user, db)
+        if parsed_dojo_id is not None and parsed_dojo_id not in sensei_allowed:
             raise HTTPException(status_code=403, detail="Senseis só podem cadastrar alunos nos seus próprios dojos.")
+        if role == "INSTRUCTOR":
+            if any(d not in sensei_allowed for d in raw_inst_dojos):
+                raise HTTPException(status_code=403, detail="Senseis só podem vincular instrutores aos seus próprios dojos.")
+            if not raw_inst_dojos and parsed_dojo_id is not None:
+                raw_inst_dojos = [parsed_dojo_id]
+    elif current_role == "ADMIN" and role == "INSTRUCTOR":
+        if not raw_inst_dojos and parsed_dojo_id is not None:
+            raw_inst_dojos = [parsed_dojo_id]
+
+    if role == "INSTRUCTOR" and raw_inst_dojos and (parsed_dojo_id is None or parsed_dojo_id not in raw_inst_dojos):
+        parsed_dojo_id = raw_inst_dojos[0]
 
     if parsed_dojo_id and not parsed_supervisor_id:
         target_dojo = db.query(Dojo).filter(Dojo.id == parsed_dojo_id).first()
@@ -305,6 +407,9 @@ async def create_user(
     )
     try:
         db.add(new_user)
+        db.flush()
+        if role == "INSTRUCTOR":
+            sync_instructor_dojo_links(db, new_user, raw_inst_dojos)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -390,17 +495,21 @@ async def update_dojo(
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
-    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
+    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI", "INSTRUCTOR"]:
         raise HTTPException(status_code=403, detail="Acesso negado para editar dojo.")
 
     dojo = db.query(Dojo).filter(Dojo.id == dojo_id).first()
     if not dojo:
         return JSONResponse({"error": "Dojo não encontrado"}, status_code=404)
 
-    if current_user.get("role") == "SENSEI":
-        current_id = int(current_user.get("sub"))
+    current_role = current_user.get("role")
+    current_id = int(current_user.get("sub"))
+    if current_role == "SENSEI":
         if dojo.responsible_sensei_id != current_id:
             raise HTTPException(status_code=403, detail="Acesso negado. Você só pode editar o seu próprio Dojo.")
+    elif current_role == "INSTRUCTOR":
+        if not can_manage_dojo(db, current_user, dojo_id):
+            raise HTTPException(status_code=403, detail="Acesso negado. Você só pode gerenciar dojos vinculados ao seu perfil.")
 
     dojo.name = name
     dojo.academy = academy
@@ -409,12 +518,48 @@ async def update_dojo(
     if description is not None:
         dojo.description = description
 
-    if responsible_sensei_id is not None:
-        raw_resp = str(responsible_sensei_id).strip()
-        if raw_resp.isdigit():
-            dojo.responsible_sensei_id = int(raw_resp)
-        elif raw_resp in ["", "none", "null"]:
-            dojo.responsible_sensei_id = None
+    if current_role in ("ADMIN", "SENSEI"):
+        if responsible_sensei_id is not None:
+            raw_resp = str(responsible_sensei_id).strip()
+            if raw_resp.isdigit():
+                dojo.responsible_sensei_id = int(raw_resp)
+            elif raw_resp in ["", "none", "null"]:
+                dojo.responsible_sensei_id = None
+
+        form_data = await request.form()
+        if form_data.get("instructor_links_submitted") == "1" or "instructor_user_ids" in form_data:
+            selected_inst_ids = {
+                int(x) for x in form_data.getlist("instructor_user_ids") if str(x).strip().isdigit()
+            }
+            valid_instructors = (
+                db.query(User)
+                .filter(User.id.in_(selected_inst_ids), User.role == "INSTRUCTOR")
+                .all()
+                if selected_inst_ids
+                else []
+            )
+            valid_inst_ids = {u.id for u in valid_instructors}
+
+            existing_links = db.query(DojoInstructor).filter(DojoInstructor.dojo_id == dojo_id).all()
+            existing_inst_ids = {lnk.user_id for lnk in existing_links}
+
+            for lnk in existing_links:
+                if lnk.user_id not in valid_inst_ids:
+                    db.delete(lnk)
+            db.flush()
+
+            for uid in sorted(valid_inst_ids - existing_inst_ids):
+                db.add(DojoInstructor(user_id=uid, dojo_id=dojo_id))
+
+            for inst_user in valid_instructors:
+                if inst_user.dojo_id is None:
+                    inst_user.dojo_id = dojo_id
+
+            for removed_uid in (existing_inst_ids - valid_inst_ids):
+                removed_user = db.query(User).filter(User.id == removed_uid).first()
+                if removed_user and removed_user.dojo_id == dojo_id:
+                    remaining = get_instructor_dojo_ids(db, removed_uid)
+                    removed_user.dojo_id = remaining[0] if remaining else None
 
     if dojo.responsible_sensei_id:
         db.query(User).filter(User.dojo_id == dojo.id, User.role == "STUDENT").update(
@@ -482,8 +627,10 @@ def delete_dojo(dojo_id: int, request: Request, db: Session = Depends(get_db)):
         )
 
     try:
-        # 1. Desvincular membros do dojo antes da exclusão
+        # 1. Desvincular membros e eventos do dojo antes da exclusão
         db.query(User).filter(User.dojo_id == dojo_id).update({User.dojo_id: None}, synchronize_session=False)
+        db.query(Event).filter(Event.dojo_id == dojo_id).update({Event.dojo_id: None}, synchronize_session=False)
+        db.query(DojoInstructor).filter(DojoInstructor.dojo_id == dojo_id).delete(synchronize_session=False)
 
         # 2. Remover solicitações de visitantes ligadas a este dojo (como destino ou origem)
         db.query(GuestApproval).filter(
@@ -531,6 +678,10 @@ def toggle_user_status(user_id: int, request: Request, is_active: str = Form(Non
 
     if not can_manage_student(current_user, target_user, db):
         return JSONResponse({"error": "Acesso negado."}, status_code=403)
+
+    if current_user and current_user.get("role") == "INSTRUCTOR":
+        if target_user.role != "STUDENT" or str(target_user.id) == str(current_user.get("sub")):
+            return JSONResponse({"error": "Instrutores só podem ativar ou inativar alunos dos seus dojos."}, status_code=403)
 
     if is_active is None:
         raw = request.query_params.get("is_active")
@@ -582,17 +733,26 @@ async def update_user(
     if not can_manage_student(current_user, target_user, db):
         return JSONResponse({"error": "Acesso negado. Você não possui autorização para editar este cadastro."}, status_code=403)
 
-    ALLOWED_ROLES = {"ADMIN", "SENSEI", "STUDENT"}
+    ALLOWED_ROLES = {"ADMIN", "SENSEI", "INSTRUCTOR", "STUDENT"}
     current_role = current_user.get("role")
+    current_id = int(current_user.get("sub"))
+
+    role = (role or target_user.role or "STUDENT").strip().upper()
+    if role == "ALUNO":
+        role = "STUDENT"
+
+    form_data = await request.form()
+    raw_inst_dojos = [int(x) for x in form_data.getlist("instructor_dojo_ids") if str(x).strip().isdigit()]
+    instructor_links_submitted = form_data.get("instructor_links_submitted") == "1"
 
     parsed_blood_transfusion = str(blood_transfusion_approved).lower() in ["true", "on", "1"]
     parsed_lgpd = str(lgpd_consent).lower() in ["true", "on", "1"]
 
-    if current_role not in ("ADMIN", "SENSEI"):
-        # Tentativa explícita de escalação de privilégio (ex.: STUDENT enviando role=ADMIN) -> 403
+    if current_role not in ("ADMIN", "SENSEI", "INSTRUCTOR") or (current_role == "INSTRUCTOR" and current_id == target_user.id):
+        # Tentativa explícita de escalação de privilégio (ex.: STUDENT/INSTRUCTOR alterando próprio role) -> 403
         if role != target_user.role:
             raise HTTPException(status_code=403, detail="Acesso negado. Você não pode alterar o seu perfil de acesso.")
-        # STUDENT (ou qualquer perfil não privilegiado) não pode alterar campos administrativos/graduação/presenças
+        # Perfil não pode alterar próprios campos administrativos/graduação/presenças
         role = target_user.role
         belt_rank = target_user.belt_rank
         parsed_dojo_id = target_user.dojo_id
@@ -600,12 +760,35 @@ async def update_user(
         parsed_attendances = target_user.total_attendances
         parsed_active = target_user.is_active
         final_ready_for_exam = target_user.ready_for_exam
+    elif current_role == "INSTRUCTOR":
+        if target_user.role != "STUDENT":
+            return JSONResponse({"error": "Acesso negado. Instrutores só podem editar alunos vinculados."}, status_code=403)
+        if role != "STUDENT":
+            raise HTTPException(status_code=403, detail="Instrutores não podem promover alunos ou alterar perfis de acesso.")
+        inst_dojos = get_instructor_dojo_ids(db, current_id)
+        parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else target_user.dojo_id
+        if parsed_dojo_id is None or parsed_dojo_id not in inst_dojos:
+            return JSONResponse({"error": "Acesso negado. Você só pode vincular alunos aos seus próprios dojos."}, status_code=403)
+        parsed_supervisor_id = int(supervisor_sensei_id) if supervisor_sensei_id and str(supervisor_sensei_id).isdigit() else target_user.supervisor_sensei_id
+        if parsed_dojo_id and not parsed_supervisor_id:
+            target_dojo = db.query(Dojo).filter(Dojo.id == parsed_dojo_id).first()
+            if target_dojo and target_dojo.responsible_sensei_id:
+                parsed_supervisor_id = target_dojo.responsible_sensei_id
+        parsed_attendances = int(total_attendances) if total_attendances and str(total_attendances).isdigit() else target_user.total_attendances
+        parsed_ready = str(ready_for_exam).lower() == "true"
+        parsed_active = str(is_active).lower() == "true"
+        role = "STUDENT"
+        req_att = get_required_attendances(belt_rank or target_user.belt_rank)
+        final_ready_for_exam = parsed_ready or ((parsed_attendances or 0) >= req_att)
     else:
+        if current_role == "SENSEI" and target_user.role in ("ADMIN", "SENSEI") and target_user.id != current_id:
+            return JSONResponse({"error": "Acesso negado. Senseis não podem editar outros Senseis ou Administradores."}, status_code=403)
         parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else target_user.dojo_id
         parsed_supervisor_id = int(supervisor_sensei_id) if supervisor_sensei_id and str(supervisor_sensei_id).isdigit() else target_user.supervisor_sensei_id
-        # Sensei não pode mover aluno para um dojo fora do seu escopo
+        # Sensei não pode mover usuário para um dojo fora do seu escopo
+        sensei_allowed = get_sensei_allowed_dojo_ids(current_user, db) if current_role == "SENSEI" else set()
         if current_role == "SENSEI" and parsed_dojo_id != target_user.dojo_id and parsed_dojo_id is not None:
-            if parsed_dojo_id not in get_sensei_allowed_dojo_ids(current_user, db):
+            if parsed_dojo_id not in sensei_allowed:
                 return JSONResponse({"error": "Acesso negado. Você só pode vincular alunos aos seus próprios dojos."}, status_code=403)
         if parsed_dojo_id and not parsed_supervisor_id:
             target_dojo = db.query(Dojo).filter(Dojo.id == parsed_dojo_id).first()
@@ -619,6 +802,9 @@ async def update_user(
             # Sensei não pode promover alguém para SENSEI/ADMIN nem alterar role de contas privilegiadas
             if role in ("SENSEI", "ADMIN") or target_user.role in ("SENSEI", "ADMIN") or role not in ALLOWED_ROLES:
                 role = target_user.role
+            if role == "INSTRUCTOR" and raw_inst_dojos:
+                if any(d not in sensei_allowed for d in raw_inst_dojos):
+                    return JSONResponse({"error": "Acesso negado. Você só pode vincular instrutores aos seus próprios dojos."}, status_code=403)
         elif role not in ALLOWED_ROLES:
             role = target_user.role
 
@@ -686,6 +872,14 @@ async def update_user(
         target_user.photo_url = photo_url.strip()
 
     try:
+        if current_role in ("ADMIN", "SENSEI"):
+            if target_user.role == "INSTRUCTOR":
+                if instructor_links_submitted or raw_inst_dojos:
+                    sync_instructor_dojo_links(db, target_user, raw_inst_dojos)
+                elif parsed_dojo_id is not None and not get_instructor_dojo_ids(db, target_user.id):
+                    sync_instructor_dojo_links(db, target_user, [parsed_dojo_id])
+            else:
+                sync_instructor_dojo_links(db, target_user, [])
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -702,6 +896,8 @@ def delete_user(user_id: int, request: Request, tab: str = None, dojo_id: str = 
     current_user = getattr(request.state, "user", None)
     if not current_user:
         return JSONResponse({"error": "Sessão expirada ou não autenticado."}, status_code=401)
+    if current_user.get("role") == "INSTRUCTOR":
+        return JSONResponse({"error": "Instrutores não têm permissão para excluir usuários."}, status_code=403)
 
     logged_user_id = int(current_user.get("sub")) if current_user.get("sub") and str(current_user.get("sub")).isdigit() else None
     if logged_user_id == user_id:
@@ -734,9 +930,11 @@ def delete_user(user_id: int, request: Request, tab: str = None, dojo_id: str = 
         db.query(ClassSchedule).filter(ClassSchedule.instructor_sensei_id == user_id).update({ClassSchedule.instructor_sensei_id: None}, synchronize_session=False)
         db.query(ClassSession).filter(ClassSession.instructor_sensei_id == user_id).update({ClassSession.instructor_sensei_id: None}, synchronize_session=False)
         db.query(Event).filter(Event.main_sensei_id == user_id).update({Event.main_sensei_id: None}, synchronize_session=False)
+        db.query(Event).filter(Event.created_by_user_id == user_id).update({Event.created_by_user_id: None}, synchronize_session=False)
         db.query(EventTask).filter(EventTask.assigned_user_id == user_id).update({EventTask.assigned_user_id: None}, synchronize_session=False)
 
         # 2. Remover registros dependentes com FK obrigatória (NOT NULL)
+        db.query(DojoInstructor).filter(DojoInstructor.user_id == user_id).delete(synchronize_session=False)
         db.query(Attendance).filter(Attendance.user_id == user_id).delete(synchronize_session=False)
         db.query(Classified).filter(Classified.author_id == user_id).delete(synchronize_session=False)
         db.query(EventPresence).filter(EventPresence.user_id == user_id).delete(synchronize_session=False)

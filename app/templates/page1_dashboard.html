@@ -95,7 +95,7 @@
     <div style="display: flex; flex-direction: column; gap: 2rem;">
         
         <!-- SECTION 1: ALERTAS DE APROVAÇÃO PENDENTES -->
-        {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] and (pending_guests or pending_classifieds) %}
+        {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] and (pending_guests or pending_classifieds) %}
         <div class="card" id="aprovacoes-pendentes" style="border-color: rgba(245, 158, 11, 0.4); scroll-margin-top: 100px;">
             <div class="card-header">
                 <h3 class="card-title" style="color: var(--accent-amber);">
@@ -454,6 +454,8 @@
                                         Administrador · {{ user.belt_rank or 'Sem Graduação' }} · {{ user.dojo.name if user.dojo else 'Grupo RioAiki' }}
                                     {% elif user.role == 'SENSEI' or user.is_sensei %}
                                         Sensei · {{ user.belt_rank or 'Sem Graduação' }} · {{ user.dojo.name if user.dojo else 'Grupo RioAiki' }}
+                                    {% elif user.role == 'INSTRUCTOR' %}
+                                        Instrutor · {{ user.belt_rank or 'Sem Graduação' }} · {{ user.dojo.name if user.dojo else 'Grupo RioAiki' }}
                                     {% else %}
                                         {{ user.belt_rank or 'Sem Graduação' }} · {{ user.dojo.name if user.dojo else 'Sem Dojo' }}
                                     {% endif %}

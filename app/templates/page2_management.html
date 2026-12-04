@@ -28,11 +28,13 @@
     <!-- BOTÕES DE AÇÃO NA MESMA LINHA -->
     <div style="display: flex; gap: 0.5rem;">
         <button class="btn btn-primary" data-modal="modal-new-user">
-            <i class="fa-solid fa-user-plus"></i> Cadastrar Aluno/Sensei
+            <i class="fa-solid fa-user-plus"></i> {% if current_user and current_user.role == 'INSTRUCTOR' %}Cadastrar Aluno{% else %}Cadastrar Aluno/Sensei{% endif %}
         </button>
+        {% if current_user and current_user.role == 'ADMIN' %}
         <button class="btn btn-secondary" data-modal="modal-new-dojo">
             <i class="fa-solid fa-torii-gate"></i> Criar Dojo
         </button>
+        {% endif %}
     </div>
 </div>
 
@@ -72,7 +74,16 @@
     <!-- GRID DE DOJOS -->
     <div class="grid-dynamic grid-cols-3" id="grid-dojos" style="display: grid; width: 100%; max-width: 100%; box-sizing: border-box; gap: 1.25rem; grid-template-columns: repeat(3, minmax(0, 1fr));">
         {% for dojo in dojos %}
-        {% set instructors = dojo.schedules|map(attribute='instructor')|reject('none')|unique|list %}
+        {% set sched_instructors = dojo.schedules|map(attribute='instructor')|reject('none')|unique|list %}
+        {% set linked_instructors = dojo_linked_instructors_map.get(dojo.id, []) %}
+        {% set ns_inst = namespace(list=[], ids=[]) %}
+        {% for u in linked_instructors + sched_instructors %}
+            {% if u.id not in ns_inst.ids %}
+                {% set _ = ns_inst.ids.append(u.id) %}
+                {% set _ = ns_inst.list.append(u) %}
+            {% endif %}
+        {% endfor %}
+        {% set instructors = ns_inst.list %}
         {% set students_list = dojo.members|selectattr('role', 'equalto', 'STUDENT')|list %}
         <div class="card dojo-card-item" 
              style="cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; min-width: 0; overflow: hidden;" 
@@ -159,7 +170,7 @@
                 <span class="badge badge-cyan">{{ students_list|length }} Alunos</span>
                 <small style="color: var(--text-muted); font-weight: 600;">{{ dojo.city }}</small>
             </div>
-            {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+            {% if current_user and (current_user.role in ['ADMIN', 'SENSEI'] or (current_user.role == 'INSTRUCTOR' and dojo.id in sensei_allowed_dojo_ids)) %}
             <div style="display: flex; gap: 0.4rem; margin-top: 0.4rem;" onclick="event.stopPropagation();">
                 <button type="button" class="btn btn-secondary btn-sm" style="flex: 1;"
                         data-id="{{ dojo.id }}"
@@ -170,13 +181,16 @@
                         data-description="{{ dojo.description or '' }}"
                         data-photo="{{ dojo.photo_url or '' }}"
                         data-responsible-sensei-id="{{ dojo.responsible_sensei_id or '' }}"
+                        data-instructor-ids="{{ dojo_instructors_map.get(dojo.id, [])|join(',') }}"
                         onclick="event.stopPropagation(); openEditDojoModal(this)">
                     <i class="fa-solid fa-pen-to-square"></i> Editar
                 </button>
+                {% if current_user.role in ['ADMIN', 'SENSEI'] %}
                 <button type="button" class="btn btn-rose btn-sm" style="flex: 1;"
                         onclick="event.stopPropagation(); confirmDeleteDojo('{{ dojo.id }}', '{{ dojo.name }}')">
                     <i class="fa-solid fa-trash-can"></i> Excluir
                 </button>
+                {% endif %}
             </div>
             {% endif %}
         </div>
@@ -252,7 +266,11 @@
                     <h4 title="{{ sensei.name }}" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; max-width: 100%;">{{ sensei.name }}</h4>
                     <p title="{{ sensei.email }}" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; max-width: 100%;">{{ sensei.email }}</p>
                     <div style="display: flex; gap: 0.3rem; margin-top: 0.4rem; flex-wrap: wrap;">
+                        {% if sensei.role == 'INSTRUCTOR' %}
+                        <span class="badge badge-cyan"><i class="fa-solid fa-chalkboard-user"></i> Instrutor</span>
+                        {% else %}
                         <span class="badge badge-amber"><i class="fa-solid fa-graduation-cap"></i> {{ sensei.role }}</span>
+                        {% endif %}
                         <span class="badge badge-primary">{{ sensei.belt_rank }}</span>
                         <span class="badge badge-emerald">Ativo</span>
                     </div>
@@ -271,7 +289,7 @@
                 <div><i class="fa-solid fa-clock-rotate-left" style="color: var(--accent-cyan);"></i> Total de Treinos: <strong style="color: var(--accent-cyan); font-size: 0.95rem;">{{ sensei.total_attendances }}</strong> <small style="color: var(--text-dim);">(Ver aulas)</small></div>
             </div>
 
-            {% if current_user and (current_user.role == 'ADMIN' or current_user.sub|int == sensei.id) %}
+            {% if current_user and (current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and (current_user.sub|int == sensei.id or sensei.role == 'INSTRUCTOR')) or (current_user.role == 'INSTRUCTOR' and current_user.sub|int == sensei.id)) %}
             <div style="margin-top: 0.5rem; display: flex; gap: 0.4rem;">
                 <button type="button" class="btn btn-secondary btn-sm" style="flex: 1;" onclick="openEditStudentModal({
                     id: {{ sensei.id }},
@@ -280,6 +298,7 @@
                     role: '{{ sensei.role|replace("'", "\\'") }}',
                     belt_rank: '{{ sensei.belt_rank|replace("'", "\\'") }}',
                     dojo_id: {{ sensei.dojo_id or 'null' }},
+                    instructor_dojo_ids: {{ instructor_dojos_map.get(sensei.id, []) | tojson }},
                     supervisor_sensei_id: {{ sensei.supervisor_sensei_id or 'null' }},
                     cpf_masked: '{{ sensei.cpf_masked or '' }}',
                     birth_date: '{{ (sensei.birth_date or "")|replace("'", "\\'") }}',
@@ -299,9 +318,11 @@
                 })">
                     <i class="fa-solid fa-pen-to-square"></i> Editar
                 </button>
+                {% if current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and sensei.role == 'INSTRUCTOR') %}
                 <button type="button" class="btn btn-rose btn-sm" style="flex: 1;" onclick="confirmDeleteUser({{ sensei.id }}, '{{ sensei.name|replace("'", "\\'") }}')">
                     <i class="fa-solid fa-trash-can"></i> Excluir
                 </button>
+                {% endif %}
             </div>
             {% endif %}
         </div>
@@ -419,7 +440,7 @@
                     {% endif %}
                 </div>
                 <div style="display: flex; gap: 0.4rem; align-items: center;">
-                    {% if current_user and (current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and (student.supervisor_sensei_id == current_user.sub|int or student.dojo_id in sensei_allowed_dojo_ids))) %}
+                    {% if current_user and (current_user.role == 'ADMIN' or (current_user.role in ['SENSEI', 'INSTRUCTOR'] and ((current_user.role == 'SENSEI' and student.supervisor_sensei_id == current_user.sub|int) or student.dojo_id in sensei_allowed_dojo_ids))) %}
                     <button type="button" class="btn btn-secondary btn-sm" onclick="openEditStudentModal({
                         id: {{ student.id }},
                         name: '{{ student.name|replace("'", "\\'") }}',
@@ -427,6 +448,7 @@
                         role: '{{ student.role|replace("'", "\\'") }}',
                         belt_rank: '{{ student.belt_rank|replace("'", "\\'") }}',
                         dojo_id: {{ student.dojo_id or 'null' }},
+                        instructor_dojo_ids: {{ instructor_dojos_map.get(student.id, []) | tojson }},
                         supervisor_sensei_id: {{ student.supervisor_sensei_id or 'null' }},
                         cpf_masked: '{{ student.cpf_masked or '' }}',
                         birth_date: '{{ (student.birth_date or "")|replace("'", "\\'") }}',
@@ -481,10 +503,15 @@
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                 <div class="form-group">
                     <label class="form-label">Função</label>
-                    <select name="role" class="form-select">
+                    <select id="new-user-role" name="role" class="form-select" onchange="toggleInstructorDojosField('new')">
                         <option value="STUDENT">Aluno</option>
+                        {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+                        <option value="INSTRUCTOR">Instrutor</option>
+                        {% endif %}
+                        {% if current_user and current_user.role == 'ADMIN' %}
                         <option value="SENSEI">Sensei</option>
                         <option value="ADMIN">Administrador</option>
+                        {% endif %}
                     </select>
                 </div>
                 <div class="form-group">
@@ -525,7 +552,7 @@
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                 <div class="form-group">
                     <label class="form-label">Dojo de Origem</label>
-                    {% set modal_new_dojos = sensei_managed_dojos if (current_user and current_user.role == 'SENSEI') else dojos %}
+                    {% set modal_new_dojos = sensei_managed_dojos if (current_user and current_user.role in ['SENSEI', 'INSTRUCTOR']) else dojos %}
                     <select id="new-dojo-id" name="dojo_id" class="form-select" onchange="updateDojoSensei(this, 'new-supervisor-sensei-display', 'new-supervisor-sensei-hidden')">
                         {% for dojo in modal_new_dojos %}
                             {% set resp_id = dojo.responsible_sensei_id or (current_user.sub if current_user and current_user.role == 'SENSEI' else '') %}
@@ -545,6 +572,22 @@
                     <input type="hidden" id="new-supervisor-sensei-hidden" name="supervisor_sensei_id">
                 </div>
             </div>
+
+            {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+            <div class="form-group" id="new-instructor-dojos-group" style="display: none; background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.35); padding: 1rem; border-radius: var(--radius-md); margin-bottom: 1rem;">
+                <label class="form-label" style="color: var(--accent-cyan); font-weight: 700; margin-bottom: 0.6rem;">
+                    <i class="fa-solid fa-chalkboard-user"></i> Dojos Vinculados ao Instrutor (Múltipla Seleção)
+                </label>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.5rem;">
+                    {% for dojo in modal_new_dojos %}
+                    <label class="form-checkbox" style="font-size: 0.85rem; color: var(--text-main); background: var(--bg-surface); padding: 0.45rem 0.65rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                        <input type="checkbox" name="instructor_dojo_ids" value="{{ dojo.id }}">
+                        <span>{{ dojo.name }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
             <div class="form-group">
                 <label class="form-label">CPF (Para Proteção LGPD)</label>
                 <input type="text" name="cpf" class="form-input" placeholder="123.456.789-00">
@@ -786,10 +829,15 @@
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                 <div class="form-group">
                     <label class="form-label">Função</label>
-                    <select id="edit-role" name="role" class="form-select">
+                    <select id="edit-role" name="role" class="form-select" onchange="toggleInstructorDojosField('edit')">
                         <option value="STUDENT">Aluno</option>
+                        {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+                        <option value="INSTRUCTOR">Instrutor</option>
+                        {% endif %}
+                        {% if current_user and current_user.role == 'ADMIN' %}
                         <option value="SENSEI">Sensei</option>
                         <option value="ADMIN">Administrador</option>
+                        {% endif %}
                     </select>
                 </div>
                 <div class="form-group">
@@ -829,7 +877,7 @@
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                 <div class="form-group">
                     <label class="form-label">Dojo de Origem</label>
-                    {% set modal_edit_dojos = sensei_managed_dojos if (current_user and current_user.role == 'SENSEI') else dojos %}
+                    {% set modal_edit_dojos = sensei_managed_dojos if (current_user and current_user.role in ['SENSEI', 'INSTRUCTOR']) else dojos %}
                     <select id="edit-dojo-id" name="dojo_id" class="form-select" onchange="updateDojoSensei(this, 'edit-supervisor-sensei-display', 'edit-supervisor-sensei-hidden')">
                         {% for dojo in modal_edit_dojos %}
                             <option value="{{ dojo.id }}" data-responsible-sensei-id="{{ dojo.responsible_sensei_id or '' }}" data-responsible-sensei-name="{% if dojo.responsible_sensei %}{{ dojo.responsible_sensei.name }} ({{ dojo.responsible_sensei.belt_rank }}){% else %}Sem Sensei Responsável{% endif %}">{{ dojo.name }}</option>
@@ -844,6 +892,23 @@
                     <input type="hidden" id="edit-supervisor-sensei-hidden" name="supervisor_sensei_id">
                 </div>
             </div>
+
+            {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+            <input type="hidden" name="instructor_links_submitted" value="1">
+            <div class="form-group" id="edit-instructor-dojos-group" style="display: none; background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.35); padding: 1rem; border-radius: var(--radius-md); margin-bottom: 1rem;">
+                <label class="form-label" style="color: var(--accent-cyan); font-weight: 700; margin-bottom: 0.6rem;">
+                    <i class="fa-solid fa-chalkboard-user"></i> Dojos Vinculados ao Instrutor (Múltipla Seleção)
+                </label>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.5rem;">
+                    {% for dojo in modal_edit_dojos %}
+                    <label class="form-checkbox" style="font-size: 0.85rem; color: var(--text-main); background: var(--bg-surface); padding: 0.45rem 0.65rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                        <input type="checkbox" class="edit-instructor-dojo-checkbox" name="instructor_dojo_ids" value="{{ dojo.id }}">
+                        <span>{{ dojo.name }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                 <div class="form-group">
@@ -993,7 +1058,9 @@
 
             <div style="display: flex; gap: 0.8rem; margin-top: 1rem;">
                 <button type="submit" class="btn btn-primary" style="flex: 1;"><i class="fa-solid fa-floppy-disk"></i> Salvar Alterações</button>
+                {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
                 <button type="button" class="btn btn-rose" style="flex: 1;" onclick="confirmDeleteUserFromModal()"><i class="fa-solid fa-user-xmark"></i> Excluir Cadastro</button>
+                {% endif %}
             </div>
         </form>
     </div>
@@ -1023,6 +1090,7 @@
                 <label class="form-label">Cidade</label>
                 <input type="text" id="edit-dojo-city" name="city" class="form-input" required>
             </div>
+            {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
             <div class="form-group">
                 <label class="form-label"><i class="fa-solid fa-user-tie" style="color: var(--accent-amber);"></i> Sensei Responsável pelo Dojo</label>
                 <select id="edit-dojo-responsible-sensei" name="responsible_sensei_id" class="form-select">
@@ -1032,6 +1100,25 @@
                     {% endfor %}
                 </select>
             </div>
+            <input type="hidden" name="instructor_links_submitted" value="1">
+            <div class="form-group" style="background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.35); padding: 1rem; border-radius: var(--radius-md);">
+                <label class="form-label" style="color: var(--accent-cyan); font-weight: 700; margin-bottom: 0.6rem;">
+                    <i class="fa-solid fa-chalkboard-user"></i> Instrutores Vinculados ao Dojo (Múltipla Seleção)
+                </label>
+                {% if all_instructors %}
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.5rem;">
+                    {% for inst in all_instructors %}
+                    <label class="form-checkbox" style="font-size: 0.85rem; color: var(--text-main); background: var(--bg-surface); padding: 0.45rem 0.65rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                        <input type="checkbox" class="edit-dojo-instructor-checkbox" name="instructor_user_ids" value="{{ inst.id }}">
+                        <span>{{ inst.name }} ({{ inst.belt_rank }})</span>
+                    </label>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <small style="color: var(--text-muted); font-size: 0.8rem;">Nenhum usuário com perfil Instrutor cadastrado ainda. Atribua o perfil Instrutor na aba de Senseis/Alunos.</small>
+                {% endif %}
+            </div>
+            {% endif %}
             <div class="form-group" style="background: var(--bg-surface); padding: 1.1rem; border-radius: var(--radius-md); border: 1px solid var(--border-highlight);">
                 <label class="form-label" style="color: var(--accent-cyan); font-weight: 700;">
                     <i class="fa-solid fa-camera"></i> Alterar Foto do Dojo (Opcional):
@@ -1073,7 +1160,9 @@
             </div>
             <div style="display: flex; gap: 0.8rem; margin-top: 1rem;">
                 <button type="submit" class="btn btn-emerald" style="flex: 1;"><i class="fa-solid fa-floppy-disk"></i> Salvar Dojo</button>
+                {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
                 <button type="button" class="btn btn-rose" style="flex: 1;" onclick="confirmDeleteDojoFromModal()"><i class="fa-solid fa-trash-can"></i> Excluir Dojo</button>
+                {% endif %}
             </div>
         </form>
     </div>
@@ -1373,7 +1462,7 @@ function openDojoDetailsModal(data) {
     const studentsCount = document.getElementById('detail-dojo-students-count');
     studentsCount.textContent = `${data.students ? data.students.length : 0} Alunos`;
 
-    const canManage = {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}true{% else %}false{% endif %};
+    const canManage = {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] %}true{% else %}false{% endif %};
 
     if (data.students && data.students.length > 0) {
         studentsList.innerHTML = data.students.map((st, index) => {
@@ -1446,7 +1535,7 @@ function openEditDojoModal(elem) {
     const form = document.getElementById('edit-dojo-form');
     if (!modal || !form) return;
 
-    let id, name, academy, address, city, description, photo_url, responsible_sensei_id;
+    let id, name, academy, address, city, description, photo_url, responsible_sensei_id, instructor_ids_raw;
 
     if (elem instanceof HTMLElement) {
         id = elem.dataset.id;
@@ -1457,6 +1546,7 @@ function openEditDojoModal(elem) {
         description = elem.dataset.description;
         photo_url = elem.dataset.photo;
         responsible_sensei_id = elem.dataset.responsibleSenseiId;
+        instructor_ids_raw = elem.dataset.instructorIds || '';
     } else if (elem && typeof elem === 'object') {
         id = elem.id;
         name = elem.name;
@@ -1466,6 +1556,7 @@ function openEditDojoModal(elem) {
         description = elem.description;
         photo_url = elem.photo_url;
         responsible_sensei_id = elem.responsible_sensei_id;
+        instructor_ids_raw = Array.isArray(elem.instructor_ids) ? elem.instructor_ids.join(',') : (elem.instructor_ids || '');
     }
 
     form.action = `/api/dojos/${id}/update`;
@@ -1480,6 +1571,11 @@ function openEditDojoModal(elem) {
     if (respSelect) {
         respSelect.value = (responsible_sensei_id && responsible_sensei_id !== 'null' && responsible_sensei_id !== 'None') ? String(responsible_sensei_id) : '';
     }
+
+    const linkedInstSet = new Set(String(instructor_ids_raw || '').split(',').map(s => s.trim()).filter(Boolean));
+    document.querySelectorAll('.edit-dojo-instructor-checkbox').forEach(cb => {
+        cb.checked = linkedInstSet.has(String(cb.value));
+    });
 
     modal.classList.add('active');
 }
@@ -1653,6 +1749,13 @@ function filterStudents() {
     });
 }
 
+function toggleInstructorDojosField(prefix) {
+    const roleSelect = document.getElementById(prefix === 'new' ? 'new-user-role' : 'edit-role');
+    const group = document.getElementById(prefix === 'new' ? 'new-instructor-dojos-group' : 'edit-instructor-dojos-group');
+    if (!roleSelect || !group) return;
+    group.style.display = (roleSelect.value === 'INSTRUCTOR') ? 'block' : 'none';
+}
+
 // Open Edit Student Modal
 function openEditStudentModal(student) {
     const modal = document.getElementById('modal-edit-user');
@@ -1672,7 +1775,29 @@ function openEditStudentModal(student) {
     }
     document.getElementById('edit-name').value = student.name || '';
     document.getElementById('edit-email').value = student.email || '';
-    document.getElementById('edit-role').value = student.role || 'STUDENT';
+    const editRoleSelect = document.getElementById('edit-role');
+    if (editRoleSelect) {
+        const targetRole = student.role || 'STUDENT';
+        editRoleSelect.querySelectorAll('option[data-temp-role="1"]').forEach(o => o.remove());
+        const hasRoleOpt = Array.from(editRoleSelect.options).some(o => o.value === targetRole);
+        if (!hasRoleOpt) {
+            const tempOpt = document.createElement('option');
+            tempOpt.value = targetRole;
+            tempOpt.textContent = targetRole === 'INSTRUCTOR' ? 'Instrutor' : targetRole;
+            tempOpt.setAttribute('data-temp-role', '1');
+            editRoleSelect.appendChild(tempOpt);
+        }
+        editRoleSelect.value = targetRole;
+    }
+    toggleInstructorDojosField('edit');
+
+    const instDojoSet = new Set((student.instructor_dojo_ids || []).map(x => String(x)));
+    if (instDojoSet.size === 0 && student.role === 'INSTRUCTOR' && student.dojo_id) {
+        instDojoSet.add(String(student.dojo_id));
+    }
+    document.querySelectorAll('.edit-instructor-dojo-checkbox').forEach(cb => {
+        cb.checked = instDojoSet.has(String(cb.value));
+    });
     
     const beltSelect = document.getElementById('edit-belt-rank');
     if (beltSelect) {

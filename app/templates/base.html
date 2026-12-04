@@ -39,12 +39,12 @@
                     <a href="/" class="nav-link {% if active_page == 'dashboard' %}active{% endif %}">
                         <i class="fa-solid fa-chart-pie"></i>
                         <span>Geral</span>
-                        {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] and (pending_guests_count or pending_classifieds_count) %}
-                            <span class="nav-badge">{{ pending_guests_count + pending_classifieds_count }}</span>
+                        {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] and (pending_guests_count or pending_classifieds_count) %}
+                            <span class="nav-badge">{{ (pending_guests_count if current_user.role in ['ADMIN', 'SENSEI'] else 0) + pending_classifieds_count }}</span>
                         {% endif %}
                     </a>
                 </li>
-                {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+                {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] %}
                 <li>
                     <a href="/management" class="nav-link {% if active_page == 'management' %}active{% endif %}">
                         <i class="fa-solid fa-users-gear"></i>
@@ -57,12 +57,14 @@
                         <span>Grade & Aulas</span>
                     </a>
                 </li>
+                {% if current_user.role in ['ADMIN', 'SENSEI'] %}
                 <li>
                     <a href="/financial" class="nav-link {% if active_page == 'financial' %}active{% endif %}">
                         <i class="fa-solid fa-wallet"></i>
                         <span>Financeiro</span>
                     </a>
                 </li>
+                {% endif %}
                 {% elif current_user and current_user.role == 'STUDENT' %}
                 <li>
                     <a href="/financial/my-tuition" class="nav-link {% if active_page == 'financial' %}active{% endif %}">
@@ -75,7 +77,7 @@
                     <a href="/classifieds" class="nav-link {% if active_page == 'classifieds' %}active{% endif %}">
                         <i class="fa-solid fa-store"></i>
                         <span>Classificados</span>
-                        {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] and pending_classifieds_count %}
+                        {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] and pending_classifieds_count %}
                             <span class="nav-badge" style="background: var(--accent-rose); color: white;">{{ pending_classifieds_count }}</span>
                         {% endif %}
                     </a>
@@ -92,7 +94,7 @@
                     </button>
                 </li>
                 {% if current_user %}
-                {% set role_labels = {'STUDENT': 'Aluno', 'SENSEI': 'Sensei', 'ADMIN': 'Administrador'} %}
+                {% set role_labels = {'STUDENT': 'Aluno', 'INSTRUCTOR': 'Instrutor', 'SENSEI': 'Sensei', 'ADMIN': 'Administrador'} %}
                 <li style="display: flex; align-items: center; gap: 0.6rem; margin-left: 0.8rem; padding-left: 0.8rem; border-left: 1px solid var(--border-color);">
                     {% if current_user.photo_url and current_user.photo_url.strip() %}
                     <img src="{{ current_user.photo_url }}" alt="{{ current_user.name }}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; border: 1px solid var(--accent-cyan);" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
@@ -123,11 +125,11 @@
         <a href="/" class="mobile-nav-item {% if active_page == 'dashboard' %}active{% endif %}">
             <i class="fa-solid fa-chart-pie"></i>
             <span>Geral</span>
-            {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] and (pending_guests_count or pending_classifieds_count) %}
-                <span class="mobile-badge">{{ pending_guests_count + pending_classifieds_count }}</span>
+            {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] and (pending_guests_count or pending_classifieds_count) %}
+                <span class="mobile-badge">{{ (pending_guests_count if current_user.role in ['ADMIN', 'SENSEI'] else 0) + pending_classifieds_count }}</span>
             {% endif %}
         </a>
-        {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+        {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] %}
         <a href="/management" class="mobile-nav-item {% if active_page == 'management' %}active{% endif %}">
             <i class="fa-solid fa-users-gear"></i>
             <span>Dojos</span>
@@ -136,10 +138,12 @@
             <i class="fa-solid fa-calendar-days"></i>
             <span>Aulas</span>
         </a>
+        {% if current_user.role in ['ADMIN', 'SENSEI'] %}
         <a href="/financial" class="mobile-nav-item {% if active_page == 'financial' %}active{% endif %}">
             <i class="fa-solid fa-wallet"></i>
             <span>Financeiro</span>
         </a>
+        {% endif %}
         {% elif current_user and current_user.role == 'STUDENT' %}
         <a href="/financial/my-tuition" class="mobile-nav-item {% if active_page == 'financial' %}active{% endif %}">
             <i class="fa-solid fa-wallet"></i>

@@ -5,7 +5,13 @@ from sqlalchemy.orm import Session
 import os
 import uuid
 from app.database import get_db
-from app.models import Event, User, EventPresence, EventTask, EventExternalParticipant, GuestApproval, Classified
+from app.models import Dojo, Event, User, EventPresence, EventTask, EventExternalParticipant, GuestApproval, Classified
+from app.security.rbac import (
+    can_manage_dojo,
+    can_manage_event,
+    can_moderate_events_and_classifieds,
+    get_instructor_dojo_ids,
+)
 from app.utils import format_date_br, validate_image_upload, decode_and_validate_image
 from app.version import VERSION
 
@@ -19,8 +25,9 @@ MAX_IMAGE_SIZE = 5 * 1024 * 1024
 @router.get("/events")
 def events_page(request: Request, db: Session = Depends(get_db)):
     events = db.query(Event).all()
-    senseis = db.query(User).filter(User.role.in_(["SENSEI", "ADMIN"])).all()
+    senseis = db.query(User).filter(User.role.in_(["SENSEI", "ADMIN", "INSTRUCTOR"])).all()
     all_users = db.query(User).all()
+    all_dojos = db.query(Dojo).all()
     current_user = getattr(request.state, "user", None)
 
     registered_event_ids: set[int] = set()
@@ -31,7 +38,13 @@ def events_page(request: Request, db: Session = Depends(get_db)):
             for p in db.query(EventPresence).filter(EventPresence.user_id == uid).all()
         }
 
-    is_staff = bool(current_user and current_user.get("role") in ["ADMIN", "SENSEI"])
+    is_staff = can_moderate_events_and_classifieds(current_user)
+    manageable_event_ids = {ev.id for ev in events if can_manage_event(db, current_user, ev)}
+    if current_user and current_user.get("role") == "INSTRUCTOR":
+        inst_dojo_ids = set(get_instructor_dojo_ids(db, int(current_user.get("sub"))))
+        event_dojos = [d for d in all_dojos if d.id in inst_dojo_ids]
+    else:
+        event_dojos = all_dojos
 
     events_modal_data: dict[str, dict] = {}
     for ev in events:
@@ -40,11 +53,13 @@ def events_page(request: Request, db: Session = Depends(get_db)):
             "title": ev.title or "",
             "date_time": ev.date_time or "",
             "location": ev.location or "",
+            "dojo_id": ev.dojo_id,
             "main_sensei_id": ev.main_sensei_id,
             "assistant_senseis": ev.assistant_senseis or "",
             "description": ev.description or "",
             "price": float(ev.price or 0.0),
             "photo_url": ev.photo_url or "",
+            "can_manage": ev.id in manageable_event_ids,
             "tasks": [
                 {
                     "id": t.id,
@@ -88,6 +103,8 @@ def events_page(request: Request, db: Session = Depends(get_db)):
         "events": events,
         "events_modal_data": events_modal_data,
         "registered_event_ids": registered_event_ids,
+        "manageable_event_ids": manageable_event_ids,
+        "event_dojos": event_dojos,
         "senseis": senseis,
         "all_users": all_users,
         "pending_guests_count": pending_guests_count,
@@ -101,6 +118,7 @@ async def create_event(
     title: str = Form(...),
     date_time: str = Form(...),
     location: str = Form(...),
+    dojo_id: str = Form(None),
     main_sensei_id: str = Form(None),
     assistant_senseis: str = Form(None),
     description: str = Form(...),
@@ -111,10 +129,21 @@ async def create_event(
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
-    if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI"]:
-        raise HTTPException(status_code=403, detail="Apenas Senseis e Administradores podem criar eventos.")
+    if not can_moderate_events_and_classifieds(current_user):
+        raise HTTPException(status_code=403, detail="Apenas Senseis, Instrutores e Administradores podem criar eventos.")
+
+    current_user_id = int(current_user.get("sub"))
+    current_role = current_user.get("role")
+    parsed_dojo_id = int(dojo_id) if dojo_id and str(dojo_id).isdigit() else None
+    if parsed_dojo_id is not None:
+        if not db.query(Dojo.id).filter(Dojo.id == parsed_dojo_id).first():
+            raise HTTPException(status_code=404, detail="Dojo não encontrado.")
+        if current_role == "INSTRUCTOR" and not can_manage_dojo(db, current_user, parsed_dojo_id):
+            raise HTTPException(status_code=403, detail="Instrutores só podem vincular eventos aos seus próprios dojos.")
 
     parsed_sensei_id = int(main_sensei_id) if main_sensei_id and str(main_sensei_id).isdigit() else None
+    if current_role == "INSTRUCTOR" and parsed_sensei_id is None:
+        parsed_sensei_id = current_user_id
     try:
         parsed_price = float(price) if price else 0.0
     except ValueError:
@@ -154,6 +183,8 @@ async def create_event(
         title=title,
         date_time=date_time,
         location=location,
+        dojo_id=parsed_dojo_id,
+        created_by_user_id=current_user_id,
         main_sensei_id=parsed_sensei_id,
         assistant_senseis=final_assistant_senseis,
         description=description,
@@ -261,8 +292,8 @@ def get_event_attendees(event_id: int, request: Request, db: Session = Depends(g
     current_user = getattr(request.state, "user", None)
     if not current_user:
         raise HTTPException(status_code=401, detail="Não autenticado.")
-    if current_user.get("role") not in ["ADMIN", "SENSEI"]:
-        raise HTTPException(status_code=403, detail="Acesso negado. Apenas Senseis e Administradores podem visualizar a lista de inscritos.")
+    if not can_moderate_events_and_classifieds(current_user):
+        raise HTTPException(status_code=403, detail="Acesso negado. Apenas Senseis, Instrutores e Administradores podem visualizar a lista de inscritos.")
 
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
@@ -309,7 +340,7 @@ def remove_event_presence(event_id: int, presence_id: int, request: Request, db:
     if not event:
         raise HTTPException(status_code=404, detail="Evento não encontrado.")
 
-    if user_role != "ADMIN" and (user_role != "SENSEI" or event.main_sensei_id != user_id):
+    if not can_manage_event(db, current_user, event):
         raise HTTPException(status_code=403, detail="Acesso negado para remover inscritos deste evento.")
 
     db.query(EventPresence).filter(
@@ -332,7 +363,7 @@ def remove_event_external_participant(event_id: int, ext_id: int, request: Reque
     if not event:
         raise HTTPException(status_code=404, detail="Evento não encontrado.")
 
-    if user_role != "ADMIN" and (user_role != "SENSEI" or event.main_sensei_id != user_id):
+    if not can_manage_event(db, current_user, event):
         raise HTTPException(status_code=403, detail="Acesso negado para remover participantes deste evento.")
 
     db.query(EventExternalParticipant).filter(
@@ -355,7 +386,7 @@ def delete_event(event_id: int, request: Request, db: Session = Depends(get_db))
     if not event:
         return RedirectResponse(url="/events", status_code=303)
 
-    if user_role != "ADMIN" and (user_role != "SENSEI" or event.main_sensei_id != user_id):
+    if not can_manage_event(db, current_user, event):
         raise HTTPException(status_code=403, detail="Acesso negado para excluir este evento.")
 
     db.delete(event)
@@ -369,6 +400,7 @@ async def update_event(
     title: str = Form(...),
     date_time: str = Form(...),
     location: str = Form(...),
+    dojo_id: str = Form(None),
     main_sensei_id: str = Form(None),
     assistant_senseis: str = Form(None),
     description: str = Form(...),
@@ -383,14 +415,25 @@ async def update_event(
         return RedirectResponse(url="/login", status_code=303)
 
     user_role = current_user.get("role")
-    user_id = int(current_user.get("sub"))
 
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Evento não encontrado")
 
-    if user_role != "ADMIN" and (user_role != "SENSEI" or event.main_sensei_id != user_id):
+    if not can_manage_event(db, current_user, event):
         raise HTTPException(status_code=403, detail="Acesso negado para editar este evento.")
+
+    if dojo_id is not None:
+        raw_dojo = str(dojo_id).strip()
+        if raw_dojo.isdigit():
+            new_dojo_id = int(raw_dojo)
+            if not db.query(Dojo.id).filter(Dojo.id == new_dojo_id).first():
+                raise HTTPException(status_code=404, detail="Dojo não encontrado.")
+            if user_role == "INSTRUCTOR" and not can_manage_dojo(db, current_user, new_dojo_id):
+                raise HTTPException(status_code=403, detail="Instrutores só podem vincular eventos aos seus próprios dojos.")
+            event.dojo_id = new_dojo_id
+        elif raw_dojo in ("", "none", "null"):
+            event.dojo_id = None
 
     parsed_sensei_id = int(main_sensei_id) if main_sensei_id and str(main_sensei_id).isdigit() else event.main_sensei_id
     try:
@@ -581,19 +624,18 @@ def toggle_event_task(event_id: int, task_id: int, request: Request, db: Session
     current_user = getattr(request.state, "user", None)
     if not current_user:
         raise HTTPException(status_code=401, detail="Não autenticado.")
-    if current_user.get("role") not in ["ADMIN", "SENSEI"]:
+    if not can_moderate_events_and_classifieds(current_user):
         raise HTTPException(status_code=403, detail="Acesso negado. Alunos não podem alterar tarefas da organização.")
 
     task = db.query(EventTask).filter(EventTask.id == task_id, EventTask.event_id == event_id).first()
     if not task:
         return RedirectResponse(url=f"/events#event-{event_id}", status_code=303)
 
-    # Apenas ADMIN, o Sensei responsável pelo evento ou o responsável pela tarefa
+    # Apenas ADMIN, responsável/criador do evento (ou instrutor do dojo do evento) ou responsável pela tarefa
     event = db.query(Event).filter(Event.id == event_id).first()
     user_id = int(current_user.get("sub"))
     allowed = (
-        current_user.get("role") == "ADMIN" or
-        (event and event.main_sensei_id == user_id) or
+        can_manage_event(db, current_user, event) or
         task.assigned_user_id == user_id
     )
     if not allowed:
@@ -608,20 +650,16 @@ def delete_event_task(event_id: int, task_id: int, request: Request, db: Session
     current_user = getattr(request.state, "user", None)
     if not current_user:
         raise HTTPException(status_code=401, detail="Não autenticado.")
-    if current_user.get("role") not in ["ADMIN", "SENSEI"]:
+    if not can_moderate_events_and_classifieds(current_user):
         raise HTTPException(status_code=403, detail="Acesso negado. Alunos não podem excluir tarefas da organização.")
 
     task = db.query(EventTask).filter(EventTask.id == task_id, EventTask.event_id == event_id).first()
     if not task:
         return RedirectResponse(url=f"/events#event-{event_id}", status_code=303)
 
-    # Exclusão apenas por ADMIN ou pelo Sensei responsável pelo evento
+    # Exclusão apenas por ADMIN, responsável/criador do evento ou instrutor do dojo do evento
     event = db.query(Event).filter(Event.id == event_id).first()
-    user_id = int(current_user.get("sub"))
-    allowed = (
-        current_user.get("role") == "ADMIN" or
-        (current_user.get("role") == "SENSEI" and event and event.main_sensei_id == user_id)
-    )
+    allowed = can_manage_event(db, current_user, event)
     if not allowed:
         raise HTTPException(status_code=403, detail="Apenas o Sensei responsável pelo evento ou Administradores podem excluir tarefas.")
 

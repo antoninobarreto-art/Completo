@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Boolean, Float, DateTime, ForeignKey, Text
+from sqlalchemy import Column, Integer, String, Boolean, Float, DateTime, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -24,6 +24,7 @@ class Dojo(Base):
     members = relationship("User", back_populates="dojo", foreign_keys="User.dojo_id")
     schedules = relationship("ClassSchedule", back_populates="dojo", cascade="all, delete-orphan")
     sessions = relationship("ClassSession", back_populates="dojo", cascade="all, delete-orphan")
+    instructor_links = relationship("DojoInstructor", back_populates="dojo", cascade="all, delete-orphan")
 
 
 class User(Base):
@@ -32,7 +33,7 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
-    role = Column(String, nullable=False, default="STUDENT")  # ADMIN, SENSEI, STUDENT
+    role = Column(String, nullable=False, default="STUDENT")  # ADMIN, SENSEI, INSTRUCTOR, STUDENT
     is_sensei = Column(Boolean, default=False)
     belt_rank = Column(String, nullable=False, default="6º Kyu")  # Kyu or Dan
     dojo_id = Column(Integer, ForeignKey("dojos.id"), index=True, nullable=True)
@@ -72,6 +73,23 @@ class User(Base):
     attendances = relationship("Attendance", back_populates="user", cascade="all, delete-orphan")
     classifieds = relationship("Classified", back_populates="author", cascade="all, delete-orphan")
     guest_requests = relationship("GuestApproval", back_populates="student", foreign_keys="GuestApproval.student_id")
+    instructor_links = relationship("DojoInstructor", back_populates="user", cascade="all, delete-orphan")
+
+
+class DojoInstructor(Base):
+    __tablename__ = "dojo_instructors"
+
+    id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    dojo_id = Column(Integer, ForeignKey("dojos.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "dojo_id", name="uq_dojo_instructors_user_dojo"),
+    )
+
+    user = relationship("User", back_populates="instructor_links", foreign_keys=[user_id])
+    dojo = relationship("Dojo", back_populates="instructor_links", foreign_keys=[dojo_id])
 
 
 class ClassSchedule(Base):
@@ -185,8 +203,12 @@ class Event(Base):
     photo_url = Column(String, nullable=True)
     price = Column(Float, default=0.0)
     status = Column(String, default="UPCOMING")  # UPCOMING, COMPLETED, CANCELLED
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True)
+    dojo_id = Column(Integer, ForeignKey("dojos.id", ondelete="SET NULL"), index=True, nullable=True)
 
     main_sensei = relationship("User", foreign_keys=[main_sensei_id])
+    created_by = relationship("User", foreign_keys=[created_by_user_id])
+    dojo = relationship("Dojo", foreign_keys=[dojo_id])
     presences = relationship("EventPresence", back_populates="event", cascade="all, delete-orphan")
     tasks = relationship("EventTask", back_populates="event", cascade="all, delete-orphan")
     external_participants = relationship("EventExternalParticipant", back_populates="event", cascade="all, delete-orphan")

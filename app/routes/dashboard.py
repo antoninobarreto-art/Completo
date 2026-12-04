@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session, joinedload
 import os
@@ -7,6 +7,7 @@ import datetime
 
 from app.database import get_db
 from app.models import Dojo, User, GuestApproval, Classified, Event
+from app.security.rbac import get_instructor_dojo_ids
 
 from app.utils import format_date_br, get_required_attendances
 from app.routes.management import get_next_belt_rank
@@ -47,7 +48,14 @@ def _extract_birth_day_month(birth_date: str | None) -> tuple[int, int] | None:
     return None
 
 @router.get("/api/dashboard/chart-data")
-def get_chart_data(start_date: str = None, end_date: str = None, dojo_id: int = None, db: Session = Depends(get_db)):
+def get_chart_data(request: Request, start_date: str = None, end_date: str = None, dojo_id: int = None, db: Session = Depends(get_db)):
+    current_user = getattr(request.state, "user", None)
+    inst_dojo_ids: list[int] | None = None
+    if current_user and current_user.get("role") == "INSTRUCTOR":
+        inst_dojo_ids = get_instructor_dojo_ids(db, int(current_user.get("sub")))
+        if dojo_id is not None and dojo_id not in inst_dojo_ids:
+            raise HTTPException(status_code=403, detail="Acesso negado aos indicadores deste dojo.")
+
     # Default to last 6 months if no dates provided
     if not end_date:
         end_date = datetime.date.today().strftime("%Y-%m")
@@ -66,6 +74,11 @@ def get_chart_data(start_date: str = None, end_date: str = None, dojo_id: int = 
               
     if dojo_id:
         query = query.filter(ClassSession.dojo_id == dojo_id)
+    elif inst_dojo_ids is not None:
+        if inst_dojo_ids:
+            query = query.filter(ClassSession.dojo_id.in_(inst_dojo_ids))
+        else:
+            query = query.filter(ClassSession.id == -1)
         
     records = query.all()
     
@@ -81,6 +94,11 @@ def get_chart_data(start_date: str = None, end_date: str = None, dojo_id: int = 
     user_query = db.query(User.start_date).filter(User.role == "STUDENT", User.is_active == True)
     if dojo_id:
         user_query = user_query.filter(User.dojo_id == dojo_id)
+    elif inst_dojo_ids is not None:
+        if inst_dojo_ids:
+            user_query = user_query.filter(User.dojo_id.in_(inst_dojo_ids))
+        else:
+            user_query = user_query.filter(User.id == -1)
     all_active_users = user_query.all()
         
     # Generate labels from start_date to end_date
@@ -133,12 +151,26 @@ def get_chart_data(start_date: str = None, end_date: str = None, dojo_id: int = 
 @router.get("/")
 def dashboard_page(request: Request, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
-    is_student = current_user and current_user.get("role") == "STUDENT"
+    user_role = current_user.get("role") if current_user else None
+    is_student = user_role == "STUDENT"
+    is_instructor = user_role == "INSTRUCTOR"
     user_id = int(current_user.get("sub")) if current_user and current_user.get("sub") else None
 
-    dojos = db.query(Dojo).all()
-    active_students_count = db.query(User).filter(User.role == "STUDENT", User.is_active == True).count()
-    inactive_students_count = db.query(User).filter(User.role == "STUDENT", User.is_active == False).count()
+    if is_instructor and user_id:
+        inst_dojo_ids = get_instructor_dojo_ids(db, user_id)
+        if inst_dojo_ids:
+            dojos = db.query(Dojo).filter(Dojo.id.in_(inst_dojo_ids)).all()
+            active_students_count = db.query(User).filter(User.role == "STUDENT", User.is_active == True, User.dojo_id.in_(inst_dojo_ids)).count()
+            inactive_students_count = db.query(User).filter(User.role == "STUDENT", User.is_active == False, User.dojo_id.in_(inst_dojo_ids)).count()
+        else:
+            dojos = []
+            active_students_count = 0
+            inactive_students_count = 0
+    else:
+        inst_dojo_ids = None
+        dojos = db.query(Dojo).all()
+        active_students_count = db.query(User).filter(User.role == "STUDENT", User.is_active == True).count()
+        inactive_students_count = db.query(User).filter(User.role == "STUDENT", User.is_active == False).count()
     
     student_evolution = None
     student_attendance_history = []
@@ -190,6 +222,19 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
                 "progress_pct": progress_pct,
                 "ready_for_exam": is_ready,
             }
+    elif is_instructor and user_id:
+        # Para INSTRUTOR: visão gerencial filtrada aos dojos vinculados + moderação de classificados
+        if inst_dojo_ids:
+            ready_for_exam = db.query(User).filter(
+                User.ready_for_exam == True,
+                User.is_active == True,
+                User.dojo_id.in_(inst_dojo_ids),
+            ).all()
+        else:
+            ready_for_exam = []
+        pending_guests = []
+        pending_classifieds = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").all()
+        student_obj = None
     else:
         # Para SENSEI e ADMIN: visão gerencial completa
         ready_for_exam = db.query(User).filter(User.ready_for_exam == True, User.is_active == True).all()

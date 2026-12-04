@@ -8,7 +8,7 @@
         <h1 class="page-title"><i class="fa-solid fa-bullhorn" style="color: var(--primary);"></i> Eventos, Seminários & Exames RioAiki</h1>
         <p class="page-subtitle">Agenda oficial de eventos do grupo, seminários com senseis convidados, exames de faixa e workshops de armas.</p>
     </div>
-    {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+    {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] %}
     <div style="display: flex; gap: 0.5rem;">
         <button class="btn btn-primary" data-modal="modal-new-event">
             <i class="fa-solid fa-plus"></i> Criar Novo Evento
@@ -86,8 +86,8 @@
                 </div>
             </div>
 
-            <!-- BOX DE TAREFAS DO EVENTO (SOMENTE ADMIN E SENSEI) -->
-            {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] and event.tasks and event.tasks|length > 0 %}
+            <!-- BOX DE TAREFAS DO EVENTO (SOMENTE ADMIN, SENSEI E INSTRUCTOR) -->
+            {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] and event.tasks and event.tasks|length > 0 %}
             <div style="background: var(--bg-surface); padding: 1rem; border-radius: var(--radius-sm); margin-bottom: 1.2rem; border: 1px solid var(--border-highlight); min-width: 0; max-width: 100%; overflow: hidden;">
                 <div style="font-size: 0.85rem; color: var(--accent-cyan); font-weight: 700; margin-bottom: 0.6rem; display: flex; align-items: center; justify-content: space-between; min-width: 0;">
                     <span><i class="fa-solid fa-list-check"></i> Tarefas da Organização ({{ event.tasks|length }})</span>
@@ -96,7 +96,7 @@
                     {% for task in event.tasks %}
                     <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.45rem; font-size: 0.8rem; background: rgba(255,255,255,0.03); padding: 0.45rem 0.65rem; border-radius: 4px; border: 1px solid var(--border-color); min-width: 0; max-width: 100%; overflow: hidden;">
                         <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1 1 160px; min-width: 0;">
-                            {% if current_user and (current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and event.main_sensei_id == current_user.sub|int)) %}
+                            {% if current_user and (event.id in manageable_event_ids or task.assigned_user_id == current_user.sub|int) %}
                             <form action="/api/events/{{ event.id }}/tasks/{{ task.id }}/toggle" method="POST" style="display: inline; flex-shrink: 0;">
                                 <input type="checkbox" onchange="this.form.submit()" {% if task.is_completed %}checked{% endif %} style="cursor: pointer; accent-color: var(--accent-emerald);">
                             </form>
@@ -125,14 +125,14 @@
             {% endif %}
 
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; min-width: 0; max-width: 100%;">
-                {% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+                {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] %}
                 <button type="button" class="badge badge-primary" onclick="openEventAttendeesModal({{ event.id }})" style="cursor: pointer; transition: filter 0.15s ease;" onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter=''" title="Ver lista de participantes confirmados">
                     <i class="fa-solid fa-check"></i> {{ (event.presences|length) + (event.external_participants|length) }} Confirmados
                 </button>
                 {% endif %}
                 
                 <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; min-width: 0; margin-left: auto;">
-                    {% if current_user and (current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and event.main_sensei_id == current_user.sub|int)) %}
+                    {% if current_user and event.id in manageable_event_ids %}
                     <button type="button" class="btn btn-secondary btn-sm" onclick="openEditEventModalById({{ event.id }})">
                         <i class="fa-solid fa-pen-to-square"></i> Editar
                     </button>
@@ -162,7 +162,7 @@
     {% endfor %}
 </div>
 
-{% if current_user and current_user.role in ['ADMIN', 'SENSEI'] %}
+{% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] %}
 <!-- MODAL LISTA DE INSCRITOS CONFIRMADOS -->
 <div class="modal-backdrop" id="modal-event-attendees">
     <div class="modal-content" style="max-width: 680px;">
@@ -197,9 +197,20 @@
                     <input type="number" step="0.01" name="price" class="form-input" placeholder="0.00">
                 </div>
             </div>
-            <div class="form-group">
-                <label class="form-label">Localização / Dojo</label>
-                <input type="text" name="location" class="form-input" required placeholder="RioAiki Botafogo - Rua Voluntários da Pátria, 210">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                <div class="form-group">
+                    <label class="form-label">Localização / Endereço</label>
+                    <input type="text" name="location" class="form-input" required placeholder="RioAiki Botafogo - Rua Voluntários da Pátria, 210">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Dojo Vinculado (Opcional)</label>
+                    <select name="dojo_id" class="form-select">
+                        <option value="">-- Nenhum / Evento Geral --</option>
+                        {% for dojo in event_dojos %}
+                            <option value="{{ dojo.id }}">{{ dojo.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                 <div class="form-group">
@@ -227,8 +238,8 @@
                         <option value="">+ Clique para escolher um Sensei ou Aluno...</option>
                         <option value="Banca Examinadora RioAiki">Banca Examinadora RioAiki</option>
                         <option value="Comissão Organizadora RioAiki">Comissão Organizadora RioAiki</option>
-                        <optgroup label="🥋 Senseis">
-                            {% for u in all_users if u.role in ['SENSEI', 'ADMIN'] %}
+                        <optgroup label="🥋 Senseis & Instrutores">
+                            {% for u in all_users if u.role in ['SENSEI', 'ADMIN', 'INSTRUCTOR'] %}
                                 <option value="{{ u.name }} ({{ u.belt_rank }})">{{ u.name }} ({{ u.belt_rank }})</option>
                             {% endfor %}
                         </optgroup>
@@ -353,9 +364,20 @@
                     <input type="number" step="0.01" id="edit-event-price" name="price" class="form-input">
                 </div>
             </div>
-            <div class="form-group">
-                <label class="form-label">Localização / Dojo</label>
-                <input type="text" id="edit-event-location" name="location" class="form-input" required>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                <div class="form-group">
+                    <label class="form-label">Localização / Endereço</label>
+                    <input type="text" id="edit-event-location" name="location" class="form-input" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Dojo Vinculado (Opcional)</label>
+                    <select id="edit-event-dojo-id" name="dojo_id" class="form-select">
+                        <option value="">-- Nenhum / Evento Geral --</option>
+                        {% for dojo in event_dojos %}
+                            <option value="{{ dojo.id }}">{{ dojo.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                 <div class="form-group">
@@ -383,8 +405,8 @@
                         <option value="">+ Clique para escolher um Sensei ou Aluno...</option>
                         <option value="Banca Examinadora RioAiki">Banca Examinadora RioAiki</option>
                         <option value="Comissão Organizadora RioAiki">Comissão Organizadora RioAiki</option>
-                        <optgroup label="🥋 Senseis">
-                            {% for u in all_users if u.role in ['SENSEI', 'ADMIN'] %}
+                        <optgroup label="🥋 Senseis & Instrutores">
+                            {% for u in all_users if u.role in ['SENSEI', 'ADMIN', 'INSTRUCTOR'] %}
                                 <option value="{{ u.name }} ({{ u.belt_rank }})">{{ u.name }} ({{ u.belt_rank }})</option>
                             {% endfor %}
                         </optgroup>
@@ -764,9 +786,7 @@ function openEventAttendeesModal(eventId) {
     titleEl.textContent = 'Inscritos Confirmados: ' + (ev.title || '');
     listEl.replaceChildren();
 
-    const currentRole = {{ (current_user.role if current_user else '') | tojson }};
-    const currentUserId = {{ (current_user.sub|int if (current_user and current_user.sub) else 0) | tojson }};
-    const canRemove = (currentRole === 'ADMIN') || (currentRole === 'SENSEI' && ev.main_sensei_id === currentUserId);
+    const canRemove = Boolean(ev.can_manage);
 
     const internalList = Array.isArray(ev.presences) ? ev.presences : [];
     const externalList = Array.isArray(ev.external_participants) ? ev.external_participants : [];
@@ -851,6 +871,10 @@ function openEditEventModal(event) {
     document.getElementById('edit-event-date-time').value = rawDt.length >= 16 ? rawDt.slice(0, 16) : rawDt;
     document.getElementById('edit-event-price').value = event.price || 0.0;
     document.getElementById('edit-event-location').value = event.location || '';
+    const editDojoSelect = document.getElementById('edit-event-dojo-id');
+    if (editDojoSelect) {
+        editDojoSelect.value = event.dojo_id ? String(event.dojo_id) : '';
+    }
     if (event.main_sensei_id) {
         document.getElementById('edit-event-main-sensei-id').value = event.main_sensei_id;
     }

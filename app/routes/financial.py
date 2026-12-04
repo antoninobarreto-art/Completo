@@ -6,6 +6,7 @@ import os
 import datetime
 from app.database import get_db
 from app.models import FinancialTransaction, Dojo, User, GuestApproval, Classified
+from app.security.rbac import get_sensei_allowed_dojo_ids
 from app.utils import format_date_br
 from app.version import VERSION
 
@@ -28,22 +29,6 @@ def _parse_optional_int(value: str | None, allow_all: bool = False) -> int | Non
     if not cleaned.isdigit():
         raise ValueError(f"Valor numérico inválido: {value}")
     return int(cleaned)
-
-
-def get_sensei_allowed_dojo_ids(current_user: dict, db: Session) -> set:
-    """Retorna todos os IDs de dojos sob responsabilidade ou vínculo do Sensei."""
-    user_id = int(current_user.get("sub"))
-    allowed = set()
-    jwt_dojo_id = current_user.get("dojo_id")
-    if jwt_dojo_id is not None and str(jwt_dojo_id).isdigit():
-        allowed.add(int(jwt_dojo_id))
-    db_sensei = db.query(User).filter(User.id == user_id).first()
-    if db_sensei and db_sensei.dojo_id:
-        allowed.add(db_sensei.dojo_id)
-    managed_dojos = db.query(Dojo.id).filter(Dojo.responsible_sensei_id == user_id).all()
-    for (d_id,) in managed_dojos:
-        allowed.add(d_id)
-    return allowed
 
 
 def can_sensei_access_transaction(tx: FinancialTransaction, allowed_dojo_ids: set, db: Session) -> bool:

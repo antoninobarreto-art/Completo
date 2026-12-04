@@ -85,69 +85,71 @@
         {% endfor %}
         {% set instructors = ns_inst.list %}
         {% set students_list = dojo.members|selectattr('role', 'equalto', 'STUDENT')|list %}
+        {% set ns_dojo_students = namespace(items=[]) %}
+        {% for st in students_list %}
+            {% set st_sum = user_training_summaries.get(st.id, {'total_trainings': st.total_attendances or 0, 'classes_total': st.total_attendances or 0, 'events_count': 0}) %}
+            {% set _ = ns_dojo_students.items.append({
+                'id': st.id,
+                'name': st.name,
+                'email': st.email,
+                'role': st.role,
+                'belt_rank': st.belt_rank,
+                'dojo_id': st.dojo_id,
+                'supervisor_sensei_id': st.supervisor_sensei_id,
+                'cpf_masked': st.cpf_masked or '',
+                'birth_date': st.birth_date or '',
+                'start_date': st.start_date or '',
+                'last_exam_date': st.last_exam_date or '',
+                'total_attendances': st_sum.classes_total,
+                'consolidated_attendances': st_sum.total_trainings,
+                'classes_count': st_sum.classes_total,
+                'events_count': st_sum.events_count,
+                'req_attendances': st.belt_rank|req_attendances,
+                'ready_for_exam': true if (st.ready_for_exam or st_sum.total_trainings >= (st.belt_rank|req_attendances)) else false,
+                'is_active': true if st.is_active else false,
+                'blood_type': (st.blood_type or 'Não Informado') if can_view_health(st) else 'Não Informado',
+                'health_insurance': (st.health_insurance or '') if can_view_health(st) else '',
+                'medical_notes': (st.medical_notes or '') if can_view_health(st) else '',
+                'emergency_contact_name': (st.emergency_contact_name or '') if can_view_health(st) else '',
+                'emergency_contact_phone': (st.emergency_contact_phone or '') if can_view_health(st) else '',
+                'blood_transfusion_approved': true if st.blood_transfusion_approved else false,
+                'lgpd_consent': true if st.lgpd_consent else false,
+                'photo_url': st.photo_url or ''
+            }) %}
+        {% endfor %}
+        {% set ns_dojo_insts = namespace(items=[]) %}
+        {% for inst in instructors %}
+            {% set _ = ns_dojo_insts.items.append({
+                'name': inst.name,
+                'belt_rank': inst.belt_rank,
+                'photo_url': inst.photo_url or ''
+            }) %}
+        {% endfor %}
+        {% set dojo_payload = {
+            'id': dojo.id,
+            'name': dojo.name,
+            'academy': dojo.academy or '',
+            'address': dojo.address or '',
+            'city': dojo.city or '',
+            'description': dojo.description or '',
+            'photo_url': dojo.photo_url or '',
+            'responsible_sensei': {
+                'name': dojo.responsible_sensei.name if dojo.responsible_sensei else '',
+                'belt_rank': dojo.responsible_sensei.belt_rank if dojo.responsible_sensei else '',
+                'email': dojo.responsible_sensei.email if dojo.responsible_sensei else '',
+                'phone': dojo.responsible_sensei.phone if dojo.responsible_sensei else '',
+                'photo_url': dojo.responsible_sensei.photo_url if dojo.responsible_sensei else ''
+            },
+            'instructors': ns_dojo_insts.items,
+            'students': ns_dojo_students.items
+        } %}
         <div class="card dojo-card-item" 
              style="cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; min-width: 0; overflow: hidden;" 
              data-name="{{ dojo.name.lower() }}" 
              data-address="{{ dojo.address.lower() }}" 
              data-city="{{ dojo.city }}"
-             onclick="openDojoDetailsModal({
-                id: {{ dojo.id }},
-                name: '{{ dojo.name|replace('\'', '\\\'') }}',
-                academy: '{{ (dojo.academy or '')|replace('\'', '\\\'') }}',
-                address: '{{ (dojo.address or '')|replace('\'', '\\\'') }}',
-                city: '{{ (dojo.city or '')|replace('\'', '\\\'') }}',
-                description: '{{ (dojo.description or '')|replace('\'', '\\\'') }}',
-                photo_url: '{{ (dojo.photo_url or '')|replace('\'', '\\\'') }}',
-                responsible_sensei: {
-                    name: '{{ (dojo.responsible_sensei.name if dojo.responsible_sensei else '')|replace('\'', '\\\'') }}',
-                    belt_rank: '{{ (dojo.responsible_sensei.belt_rank if dojo.responsible_sensei else '')|replace('\'', '\\\'') }}',
-                    email: '{{ (dojo.responsible_sensei.email if dojo.responsible_sensei else '')|replace('\'', '\\\'') }}',
-                    phone: '{{ (dojo.responsible_sensei.phone if dojo.responsible_sensei else '')|replace('\'', '\\\'') }}',
-                    photo_url: '{{ (dojo.responsible_sensei.photo_url if dojo.responsible_sensei else '')|replace('\'', '\\\'') }}'
-                },
-                instructors: [
-                    {% for inst in instructors %}
-                    {
-                        name: '{{ inst.name|replace('\'', '\\\'') }}',
-                        belt_rank: '{{ inst.belt_rank|replace('\'', '\\\'') }}',
-                        photo_url: '{{ inst.photo_url or '' }}'
-                    }{% if not loop.last %},{% endif %}
-                    {% endfor %}
-                ],
-                students: [
-                    {% for st in students_list %}
-                    {% set st_sum = user_training_summaries.get(st.id, {'total_trainings': st.total_attendances or 0, 'classes_total': st.total_attendances or 0, 'events_count': 0}) %}
-                    {
-                        id: {{ st.id }},
-                        name: '{{ st.name|replace('\'', '\\\'') }}',
-                        email: '{{ st.email|replace('\'', '\\\'') }}',
-                        role: '{{ st.role|replace('\'', '\\\'') }}',
-                        belt_rank: '{{ st.belt_rank|replace('\'', '\\\'') }}',
-                        dojo_id: {{ st.dojo_id or 'null' }},
-                        supervisor_sensei_id: {{ st.supervisor_sensei_id or 'null' }},
-                        cpf_masked: '{{ st.cpf_masked or '' }}',
-                        birth_date: '{{ (st.birth_date or '')|replace('\'', '\\\'') }}',
-                        start_date: '{{ st.start_date or '' }}',
-                        last_exam_date: '{{ st.last_exam_date or '' }}',
-                        total_attendances: {{ st_sum.classes_total }},
-                        consolidated_attendances: {{ st_sum.total_trainings }},
-                        classes_count: {{ st_sum.classes_total }},
-                        events_count: {{ st_sum.events_count }},
-                        req_attendances: {{ st.belt_rank|req_attendances }},
-                        ready_for_exam: {{ 'true' if (st.ready_for_exam or st_sum.total_trainings >= (st.belt_rank|req_attendances)) else 'false' }},
-                        is_active: {{ 'true' if st.is_active else 'false' }},
-                        blood_type: '{{ (st.blood_type or "Não Informado") if can_view_health(st) else "Não Informado" }}',
-                        health_insurance: '{{ ((st.health_insurance or "")|replace('\'', '\\\'')) if can_view_health(st) else "" }}',
-                        medical_notes: '{{ ((st.medical_notes or "")|replace('\'', '\\\'')) if can_view_health(st) else "" }}',
-                        emergency_contact_name: '{{ ((st.emergency_contact_name or "")|replace('\'', '\\\'')) if can_view_health(st) else "" }}',
-                        emergency_contact_phone: '{{ ((st.emergency_contact_phone or "")|replace('\'', '\\\'')) if can_view_health(st) else "" }}',
-                        blood_transfusion_approved: {{ 'true' if st.blood_transfusion_approved else 'false' }},
-                        lgpd_consent: {{ 'true' if st.lgpd_consent else 'false' }},
-                        photo_url: '{{ st.photo_url or '' }}'
-                    }{% if not loop.last %},{% endif %}
-                    {% endfor %}
-                ]
-             })">
+             data-dojo-payload="{{ dojo_payload | tojson }}"
+             onclick="openDojoDetailsModal(JSON.parse(this.dataset.dojoPayload))">
             <img src="{{ dojo.photo_url or 'https://images.unsplash.com/photo-1518611012118-696072aa579a?w=600' }}" style="width: 100%; height: 160px; object-fit: cover; border-radius: var(--radius-sm); margin-bottom: 1rem;" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1518611012118-696072aa579a?w=600';">
             <h3 style="font-size: 1.2rem; color: white;">{{ dojo.name }}</h3>
             {% if dojo.academy %}
@@ -191,7 +193,9 @@
                 </button>
                 {% if current_user.role in ['ADMIN', 'SENSEI'] %}
                 <button type="button" class="btn btn-rose btn-sm" style="flex: 1;"
-                        onclick="event.stopPropagation(); confirmDeleteDojo('{{ dojo.id }}', '{{ dojo.name }}')">
+                        data-dojo-id="{{ dojo.id }}"
+                        data-dojo-name="{{ dojo.name }}"
+                        onclick="event.stopPropagation(); confirmDeleteDojo(this.dataset.dojoId, this.dataset.dojoName)">
                     <i class="fa-solid fa-trash-can"></i> Excluir
                 </button>
                 {% endif %}
@@ -282,7 +286,8 @@
                 </div>
             </div>
 
-            <div onclick="openStudentAttendancesModal({{ sensei.id }}, '{{ sensei.name|replace("'", "\\'") }}')"
+            <div data-user-name="{{ sensei.name }}"
+                 onclick="openStudentAttendancesModal({{ sensei.id }}, this.dataset.userName)"
                  title="Clique para visualizar o histórico de presenças em aulas"
                  style="font-size: 0.825rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 0.35rem; background: var(--bg-surface); padding: 0.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color); cursor: pointer; transition: var(--transition); min-width: 0; overflow: hidden;"
                  onmouseover="this.style.borderColor='var(--accent-cyan)'; this.style.background='rgba(56, 189, 248, 0.08)';"
@@ -308,36 +313,37 @@
             </div>
 
             {% if current_user and (current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and (current_user.sub|int == sensei.id or sensei.role == 'INSTRUCTOR')) or (current_user.role == 'INSTRUCTOR' and current_user.sub|int == sensei.id)) %}
+            {% set sensei_payload = {
+                'id': sensei.id,
+                'name': sensei.name,
+                'email': sensei.email,
+                'role': sensei.role,
+                'belt_rank': sensei.belt_rank,
+                'dojo_id': sensei.dojo_id,
+                'instructor_dojo_ids': instructor_dojos_map.get(sensei.id, []),
+                'supervisor_sensei_id': sensei.supervisor_sensei_id,
+                'cpf_masked': sensei.cpf_masked or '',
+                'birth_date': sensei.birth_date or '',
+                'start_date': sensei.start_date or '',
+                'last_exam_date': sensei.last_exam_date or '',
+                'total_attendances': sensei_sum.classes_total,
+                'ready_for_exam': true if sensei.ready_for_exam else false,
+                'is_active': true if sensei.is_active else false,
+                'blood_type': (sensei.blood_type or 'Não Informado') if can_view_health(sensei) else 'Não Informado',
+                'health_insurance': (sensei.health_insurance or '') if can_view_health(sensei) else '',
+                'medical_notes': (sensei.medical_notes or '') if can_view_health(sensei) else '',
+                'emergency_contact_name': (sensei.emergency_contact_name or '') if can_view_health(sensei) else '',
+                'emergency_contact_phone': (sensei.emergency_contact_phone or '') if can_view_health(sensei) else '',
+                'blood_transfusion_approved': true if sensei.blood_transfusion_approved else false,
+                'lgpd_consent': true if sensei.lgpd_consent else false,
+                'photo_url': sensei.photo_url or ''
+            } %}
             <div style="margin-top: 0.5rem; display: flex; gap: 0.4rem;">
-                <button type="button" class="btn btn-secondary btn-sm" style="flex: 1;" onclick="openEditStudentModal({
-                    id: {{ sensei.id }},
-                    name: '{{ sensei.name|replace("'", "\\'") }}',
-                    email: '{{ sensei.email|replace("'", "\\'") }}',
-                    role: '{{ sensei.role|replace("'", "\\'") }}',
-                    belt_rank: '{{ sensei.belt_rank|replace("'", "\\'") }}',
-                    dojo_id: {{ sensei.dojo_id or 'null' }},
-                    instructor_dojo_ids: {{ instructor_dojos_map.get(sensei.id, []) | tojson }},
-                    supervisor_sensei_id: {{ sensei.supervisor_sensei_id or 'null' }},
-                    cpf_masked: '{{ sensei.cpf_masked or '' }}',
-                    birth_date: '{{ (sensei.birth_date or "")|replace("'", "\\'") }}',
-                    start_date: '{{ sensei.start_date or '' }}',
-                    last_exam_date: '{{ sensei.last_exam_date or '' }}',
-                    total_attendances: {{ sensei_sum.classes_total }},
-                    ready_for_exam: {{ 'true' if sensei.ready_for_exam else 'false' }},
-                    is_active: {{ 'true' if sensei.is_active else 'false' }},
-                    blood_type: '{{ (sensei.blood_type or "Não Informado") if can_view_health(sensei) else "Não Informado" }}',
-                    health_insurance: '{{ ((sensei.health_insurance or "")|replace("\'", "\\\'")) if can_view_health(sensei) else "" }}',
-                    medical_notes: '{{ ((sensei.medical_notes or "")|replace("\'", "\\\'")) if can_view_health(sensei) else "" }}',
-                    emergency_contact_name: '{{ ((sensei.emergency_contact_name or "")|replace("'", "\\'")) if can_view_health(sensei) else "" }}',
-                    emergency_contact_phone: '{{ ((sensei.emergency_contact_phone or "")|replace("'", "\\'")) if can_view_health(sensei) else "" }}',
-                    blood_transfusion_approved: {{ 'true' if sensei.blood_transfusion_approved else 'false' }},
-                    lgpd_consent: {{ 'true' if sensei.lgpd_consent else 'false' }},
-                    photo_url: '{{ sensei.photo_url or '' }}'
-                })">
+                <button type="button" class="btn btn-secondary btn-sm" style="flex: 1;" data-user-payload="{{ sensei_payload | tojson }}" onclick="openEditStudentModal(JSON.parse(this.dataset.userPayload))">
                     <i class="fa-solid fa-pen-to-square"></i> Editar
                 </button>
                 {% if current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and sensei.role == 'INSTRUCTOR') %}
-                <button type="button" class="btn btn-rose btn-sm" style="flex: 1;" onclick="confirmDeleteUser({{ sensei.id }}, '{{ sensei.name|replace("'", "\\'") }}')">
+                <button type="button" class="btn btn-rose btn-sm" style="flex: 1;" data-user-name="{{ sensei.name }}" onclick="confirmDeleteUser({{ sensei.id }}, this.dataset.userName)">
                     <i class="fa-solid fa-trash-can"></i> Excluir
                 </button>
                 {% endif %}
@@ -438,7 +444,8 @@
                 </div>
             </div>
 
-            <div onclick="openStudentAttendancesModal({{ student.id }}, '{{ student.name|replace("'", "\\'") }}')"
+            <div data-user-name="{{ student.name }}"
+                 onclick="openStudentAttendancesModal({{ student.id }}, this.dataset.userName)"
                  title="Clique para visualizar o histórico de presenças em aulas"
                  style="font-size: 0.825rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 0.35rem; background: var(--bg-surface); padding: 0.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color); cursor: pointer; transition: var(--transition); min-width: 0; overflow: hidden;"
                  onmouseover="this.style.borderColor='var(--accent-cyan)'; this.style.background='rgba(56, 189, 248, 0.08)';"
@@ -467,31 +474,32 @@
                 </div>
                 <div style="display: flex; gap: 0.4rem; align-items: center;">
                     {% if current_user and (current_user.role == 'ADMIN' or (current_user.role in ['SENSEI', 'INSTRUCTOR'] and ((current_user.role == 'SENSEI' and student.supervisor_sensei_id == current_user.sub|int) or student.dojo_id in sensei_allowed_dojo_ids))) %}
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="openEditStudentModal({
-                        id: {{ student.id }},
-                        name: '{{ student.name|replace("'", "\\'") }}',
-                        email: '{{ student.email|replace("'", "\\'") }}',
-                        role: '{{ student.role|replace("'", "\\'") }}',
-                        belt_rank: '{{ student.belt_rank|replace("'", "\\'") }}',
-                        dojo_id: {{ student.dojo_id or 'null' }},
-                        instructor_dojo_ids: {{ instructor_dojos_map.get(student.id, []) | tojson }},
-                        supervisor_sensei_id: {{ student.supervisor_sensei_id or 'null' }},
-                        cpf_masked: '{{ student.cpf_masked or '' }}',
-                        birth_date: '{{ (student.birth_date or "")|replace("'", "\\'") }}',
-                        start_date: '{{ student.start_date or '' }}',
-                        last_exam_date: '{{ student.last_exam_date or '' }}',
-                        total_attendances: {{ st_sum.classes_total }},
-                        ready_for_exam: {{ 'true' if (student.ready_for_exam or (student_total_att >= (student.belt_rank|req_attendances))) else 'false' }},
-                        is_active: {{ 'true' if student.is_active else 'false' }},
-                        blood_type: '{{ (student.blood_type or "Não Informado") if can_view_health(student) else "Não Informado" }}',
-                        health_insurance: '{{ ((student.health_insurance or "")|replace("\'", "\\\'")) if can_view_health(student) else "" }}',
-                        medical_notes: '{{ ((student.medical_notes or "")|replace("\'", "\\\'")) if can_view_health(student) else "" }}',
-                        emergency_contact_name: '{{ ((student.emergency_contact_name or "")|replace("'", "\\'")) if can_view_health(student) else "" }}',
-                        emergency_contact_phone: '{{ ((student.emergency_contact_phone or "")|replace("'", "\\'")) if can_view_health(student) else "" }}',
-                        blood_transfusion_approved: {{ 'true' if student.blood_transfusion_approved else 'false' }},
-                        lgpd_consent: {{ 'true' if student.lgpd_consent else 'false' }},
-                        photo_url: '{{ student.photo_url or '' }}'
-                    })">
+                    {% set student_payload = {
+                        'id': student.id,
+                        'name': student.name,
+                        'email': student.email,
+                        'role': student.role,
+                        'belt_rank': student.belt_rank,
+                        'dojo_id': student.dojo_id,
+                        'instructor_dojo_ids': instructor_dojos_map.get(student.id, []),
+                        'supervisor_sensei_id': student.supervisor_sensei_id,
+                        'cpf_masked': student.cpf_masked or '',
+                        'birth_date': student.birth_date or '',
+                        'start_date': student.start_date or '',
+                        'last_exam_date': student.last_exam_date or '',
+                        'total_attendances': st_sum.classes_total,
+                        'ready_for_exam': true if (student.ready_for_exam or (student_total_att >= (student.belt_rank|req_attendances))) else false,
+                        'is_active': true if student.is_active else false,
+                        'blood_type': (student.blood_type or 'Não Informado') if can_view_health(student) else 'Não Informado',
+                        'health_insurance': (student.health_insurance or '') if can_view_health(student) else '',
+                        'medical_notes': (student.medical_notes or '') if can_view_health(student) else '',
+                        'emergency_contact_name': (student.emergency_contact_name or '') if can_view_health(student) else '',
+                        'emergency_contact_phone': (student.emergency_contact_phone or '') if can_view_health(student) else '',
+                        'blood_transfusion_approved': true if student.blood_transfusion_approved else false,
+                        'lgpd_consent': true if student.lgpd_consent else false,
+                        'photo_url': student.photo_url or ''
+                    } %}
+                    <button type="button" class="btn btn-secondary btn-sm" data-user-payload="{{ student_payload | tojson }}" onclick="openEditStudentModal(JSON.parse(this.dataset.userPayload))">
                         <i class="fa-solid fa-pen-to-square"></i> Editar
                     </button>
                     <button class="btn {% if student.is_active %}btn-rose{% else %}btn-emerald{% endif %} btn-sm" onclick="toggleUserStatus({{ student.id }}, {{ 'true' if student.is_active else 'false' }})">

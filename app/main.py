@@ -1,5 +1,9 @@
 import os
+import re
+import hmac
+import secrets
 import logging
+from urllib.parse import parse_qs, urlsplit
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Depends
 from fastapi.staticfiles import StaticFiles
@@ -213,6 +217,38 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+def _is_production_env() -> bool:
+    return os.getenv("ENVIRONMENT", "").strip().lower() == "production"
+
+
+def _extract_origin(header_value: str | None) -> str | None:
+    if not header_value:
+        return None
+    parts = urlsplit(header_value.strip())
+    if parts.scheme and parts.netloc:
+        return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+    return None
+
+
+def _extract_csrf_from_body(content_type: str, body: bytes) -> str | None:
+    if not body:
+        return None
+    ct = content_type.lower()
+    if "application/x-www-form-urlencoded" in ct:
+        try:
+            parsed = parse_qs(body.decode("utf-8", errors="ignore"), keep_blank_values=False)
+            vals = parsed.get("csrf_token")
+            if vals:
+                return vals[0].strip()
+        except Exception:
+            return None
+    elif "multipart/form-data" in ct:
+        match = re.search(rb'name="csrf_token"(?:;[^\r\n]*)?\r\n\r\n([^\r\n]+)', body)
+        if match:
+            return match.group(1).decode("utf-8", errors="ignore").strip()
+    return None
+
+
 # Security Headers Middleware
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
@@ -220,7 +256,83 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; "
+        "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com; "
+        "img-src 'self' data: blob: https:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    )
+    proto = request.headers.get("x-forwarded-proto", "").strip().lower()
+    if _is_production_env() or request.url.scheme == "https" or proto == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
+
+
+# CSRF Middleware (Origin/Referer + Double-Submit Cookie)
+@app.middleware("http")
+async def csrf_middleware(request: Request, call_next):
+    method = request.method.upper()
+    if method in ("GET", "HEAD", "OPTIONS"):
+        response = await call_next(request)
+        content_type = (response.headers.get("content-type") or "").lower()
+        if "text/html" in content_type and not request.cookies.get("csrf_token"):
+            response.set_cookie(
+                key="csrf_token",
+                value=secrets.token_urlsafe(32),
+                httponly=False,
+                secure=_is_production_env(),
+                samesite="lax",
+                path="/",
+            )
+        return response
+
+    if method in ("POST", "PUT", "PATCH", "DELETE"):
+        auth_hdr = request.headers.get("authorization", "")
+        if auth_hdr.startswith("Bearer "):
+            return await call_next(request)
+
+        # 1. Validação Origin / Referer (sempre ativa quando o header estiver presente)
+        expected_origins = {o.lower() for o in ALLOWED_ORIGINS}
+        expected_origins.add(f"{request.url.scheme.lower()}://{request.url.netloc.lower()}")
+        host_hdr = request.headers.get("host", "").strip().lower()
+        if host_hdr:
+            fwd_proto = request.headers.get("x-forwarded-proto", "").strip().lower() or request.url.scheme.lower()
+            expected_origins.add(f"{fwd_proto}://{host_hdr}")
+            expected_origins.add(f"http://{host_hdr}")
+            expected_origins.add(f"https://{host_hdr}")
+
+        origin_hdr = request.headers.get("origin")
+        referer_hdr = request.headers.get("referer")
+        req_origin = _extract_origin(origin_hdr) or _extract_origin(referer_hdr)
+        if req_origin and req_origin not in expected_origins:
+            return JSONResponse({"detail": "Origem inválida (proteção CSRF)."}, status_code=403)
+
+        # 2. Validação Double-Submit Cookie (csrf_token)
+        csrf_cookie = request.cookies.get("csrf_token")
+        provided_token = request.headers.get("x-csrf-token")
+        if not provided_token:
+            ct = request.headers.get("content-type", "")
+            if "application/x-www-form-urlencoded" in ct.lower() or "multipart/form-data" in ct.lower():
+                body = await request.body()
+                provided_token = _extract_csrf_from_body(ct, body)
+
+        if provided_token:
+            if not csrf_cookie or not hmac.compare_digest(provided_token, csrf_cookie):
+                return JSONResponse({"detail": "Token CSRF inválido."}, status_code=403)
+
+        csrf_enforced = _is_production_env() or os.getenv("CSRF_ENFORCE", "").strip().lower() in ("1", "true", "yes")
+        if csrf_enforced and request.cookies.get("access_token"):
+            if not csrf_cookie or not provided_token or not hmac.compare_digest(provided_token, csrf_cookie):
+                return JSONResponse({"detail": "Token CSRF ausente ou inválido."}, status_code=403)
+
+    return await call_next(request)
 
 # Mount Static Files
 static_dir = os.path.join(os.path.dirname(__file__), "static")
@@ -253,7 +365,13 @@ async def auth_middleware(request: Request, call_next):
             return JSONResponse({"detail": "Não autenticado."}, status_code=401)
         response = RedirectResponse(url="/login", status_code=303)
         if token:
-            response.delete_cookie("access_token", path="/")
+            response.delete_cookie(
+                "access_token",
+                path="/",
+                httponly=True,
+                secure=_is_production_env(),
+                samesite="lax",
+            )
         return response
 
     request.state.user = user

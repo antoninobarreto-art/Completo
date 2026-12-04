@@ -134,7 +134,7 @@
                 {{ current_pending.description }} — <strong>R$ {{ "%.2f"|format(current_pending.amount) }}</strong> (Vencimento: {{ current_pending.due_date|date_br }})
             </p>
         </div>
-        <button class="btn btn-primary" onclick="openPixModal({{ current_pending.id }}, '{{ current_pending.description|replace("'", "\\'") }}', {{ current_pending.amount }}, '{{ current_pending.due_date }}')" style="background: var(--accent-emerald); border-color: var(--accent-emerald); color: white; font-weight: 800; font-size: 1rem; padding: 0.8rem 1.8rem;">
+        <button class="btn btn-primary" data-description="{{ current_pending.description or '' }}" data-due-date="{{ current_pending.due_date or '' }}" onclick="openPixModal({{ current_pending.id }}, this.dataset.description, {{ current_pending.amount }}, this.dataset.dueDate)" style="background: var(--accent-emerald); border-color: var(--accent-emerald); color: white; font-weight: 800; font-size: 1rem; padding: 0.8rem 1.8rem;">
             <i class="fa-solid fa-qrcode"></i> Exibir QR Code PIX
         </button>
     </div>
@@ -190,7 +190,7 @@
                     </td>
                     <td style="padding: 1rem 1.2rem; text-align: right;">
                         {% if t.status != 'PAID' %}
-                            <button class="btn btn-primary btn-sm" onclick="openPixModal({{ t.id }}, '{{ t.description|replace("'", "\\'") }}', {{ t.amount }}, '{{ t.due_date }}')" style="background: var(--accent-emerald); border-color: var(--accent-emerald); font-size: 0.75rem;">
+                            <button class="btn btn-primary btn-sm" data-description="{{ t.description or '' }}" data-due-date="{{ t.due_date or '' }}" onclick="openPixModal({{ t.id }}, this.dataset.description, {{ t.amount }}, this.dataset.dueDate)" style="background: var(--accent-emerald); border-color: var(--accent-emerald); font-size: 0.75rem;">
                                 <i class="fa-solid fa-qrcode"></i> Pagar PIX
                             </button>
                         {% else %}
@@ -417,7 +417,7 @@
                                                             {{ t.status }}
                                                         </span>
                                                         {% if t.status != 'PAID' %}
-                                                            <button type="button" class="btn btn-secondary btn-sm" onclick="openPixModal({{ t.id }}, '{{ t.description|replace("'", "\\'") }}', {{ t.amount }}, '{{ t.due_date }}')" style="padding: 0.2rem 0.4rem; font-size: 0.7rem; color: var(--accent-emerald); border-color: rgba(16, 185, 129, 0.4);" title="Exibir QR Code PIX">
+                                                            <button type="button" class="btn btn-secondary btn-sm" data-description="{{ t.description or '' }}" data-due-date="{{ t.due_date or '' }}" onclick="openPixModal({{ t.id }}, this.dataset.description, {{ t.amount }}, this.dataset.dueDate)" style="padding: 0.2rem 0.4rem; font-size: 0.7rem; color: var(--accent-emerald); border-color: rgba(16, 185, 129, 0.4);" title="Exibir QR Code PIX">
                                                                 <i class="fa-solid fa-qrcode"></i> PIX
                                                             </button>
                                                         {% endif %}
@@ -521,7 +521,7 @@
                         <td style="padding: 1rem 1.2rem; text-align: right;">
                             <div style="display: flex; gap: 0.4rem; justify-content: flex-end;">
                                 {% if tx.status != 'PAID' %}
-                                    <button type="button" class="btn btn-secondary btn-sm" onclick="openPixModal({{ tx.id }}, '{{ tx.description|replace("'", "\\'") }}', {{ tx.amount }}, '{{ tx.due_date }}')" style="padding: 0.3rem 0.6rem; font-size: 0.75rem; color: var(--accent-emerald); border-color: rgba(16, 185, 129, 0.4);" title="Exibir QR Code PIX">
+                                    <button type="button" class="btn btn-secondary btn-sm" data-description="{{ tx.description or '' }}" data-due-date="{{ tx.due_date or '' }}" onclick="openPixModal({{ tx.id }}, this.dataset.description, {{ tx.amount }}, this.dataset.dueDate)" style="padding: 0.3rem 0.6rem; font-size: 0.75rem; color: var(--accent-emerald); border-color: rgba(16, 185, 129, 0.4);" title="Exibir QR Code PIX">
                                         <i class="fa-solid fa-qrcode"></i> PIX
                                     </button>
                                 {% endif %}
@@ -537,7 +537,8 @@
                                         </button>
                                     {% endif %}
                                 </form>
-                                <button type="button" class="btn btn-secondary btn-sm" onclick="openEditModal({{ tx.id }}, '{{ tx.description|replace("'", "\\'") }}', {{ tx.amount }}, '{{ tx.type }}', '{{ tx.category }}', '{{ tx.due_date }}', '{{ tx.status }}', '{{ tx.dojo_id or '' }}', '{{ tx.user_id or '' }}', '{{ tx.payment_method or '' }}', '{{ (tx.notes or '')|replace("'", "\\'") }}')" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" title="Editar Lançamento">
+                                {% set tx_payload = {'id': tx.id, 'description': tx.description or '', 'amount': tx.amount, 'type': tx.type or '', 'category': tx.category or '', 'due_date': tx.due_date or '', 'status': tx.status or '', 'dojo_id': tx.dojo_id or '', 'user_id': tx.user_id or '', 'payment_method': tx.payment_method or '', 'notes': tx.notes or ''} %}
+                                <button type="button" class="btn btn-secondary btn-sm" data-tx-payload="{{ tx_payload | tojson }}" onclick="const p = JSON.parse(this.dataset.txPayload); openEditModal(p.id, p.description, p.amount, p.type, p.category, p.due_date, p.status, p.dojo_id, p.user_id, p.payment_method, p.notes)" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" title="Editar Lançamento">
                                     <i class="fa-solid fa-pen"></i> Editar
                                 </button>
                                 <form action="/api/financial/{{ tx.id }}/delete" method="POST" style="display: inline;" data-confirm="Excluir esta cobrança de aluno?">

@@ -27,7 +27,7 @@ from app.services.training_counts import (
     get_user_training_summary,
     get_users_training_summaries,
 )
-from app.utils import format_date_br, validate_image_upload, decode_and_validate_image, get_required_attendances
+from app.utils import format_date_br, validate_image_upload, decode_and_validate_image, get_required_attendances, sanitize_photo_url
 from app.version import VERSION
 
 router = APIRouter()
@@ -365,7 +365,7 @@ async def create_user(
         if len(clean_cpf) == 11:
             cpf_masked = f"***.{clean_cpf[3:6]}.{clean_cpf[6:9]}-**"
 
-    final_photo_url = photo_url
+    final_photo_url = sanitize_photo_url(photo_url)
     upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads", "photos")
     os.makedirs(upload_dir, exist_ok=True)
 
@@ -446,7 +446,7 @@ async def create_dojo(
     if not current_user or current_user.get("role") != "ADMIN":
         raise HTTPException(status_code=403, detail="Apenas Administradores podem cadastrar dojos.")
 
-    final_photo_url = photo_url
+    final_photo_url = sanitize_photo_url(photo_url)
     upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads", "photos")
     os.makedirs(upload_dir, exist_ok=True)
 
@@ -595,7 +595,9 @@ async def update_dojo(
                 f.write(raw)
             dojo.photo_url = f"/static/uploads/photos/{filename}"
     elif photo_url and photo_url.strip():
-        dojo.photo_url = photo_url.strip()
+        safe_url = sanitize_photo_url(photo_url)
+        if safe_url:
+            dojo.photo_url = safe_url
 
     db.commit()
     db.refresh(dojo)
@@ -828,9 +830,20 @@ async def update_user(
     if existing_email_user:
         return JSONResponse({"error": "Este e-mail já está sendo utilizado por outro usuário."}, status_code=400)
 
-    # Redefinição de Senha por ADMIN ou Sensei Responsável
+    # Redefinição de Senha por ADMIN ou Sensei Responsável (ou próprio usuário)
     if new_password and new_password.strip():
-        target_user.password_hash = hash_password(new_password.strip())
+        if current_role == "INSTRUCTOR" and target_user.id != current_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Instrutores não têm permissão para redefinir a senha de outros usuários.",
+            )
+        clean_new_pwd = new_password.strip()
+        if len(clean_new_pwd) < 8:
+            return JSONResponse(
+                {"error": "A nova senha deve ter no mínimo 8 caracteres."},
+                status_code=400,
+            )
+        target_user.password_hash = hash_password(clean_new_pwd)
 
     target_user.name = name
     target_user.email = clean_email
@@ -878,7 +891,9 @@ async def update_user(
                 f.write(raw)
             target_user.photo_url = f"/static/uploads/photos/{filename}"
     elif photo_url and photo_url.strip():
-        target_user.photo_url = photo_url.strip()
+        safe_url = sanitize_photo_url(photo_url)
+        if safe_url:
+            target_user.photo_url = safe_url
 
     try:
         if current_role in ("ADMIN", "SENSEI"):

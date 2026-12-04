@@ -7,7 +7,7 @@ import uuid
 from app.database import get_db
 from app.models import Classified, User, GuestApproval
 from app.security.rbac import can_moderate_events_and_classifieds
-from app.utils import validate_image_upload, decode_and_validate_image
+from app.utils import validate_image_upload, decode_and_validate_image, sanitize_photo_url
 from app.version import VERSION
 
 router = APIRouter()
@@ -103,7 +103,7 @@ async def create_classified(
     author = db.query(User).filter(User.id == parsed_author_id).first()
     initial_status = "APPROVED" if (author and author.role in ["SENSEI", "ADMIN", "INSTRUCTOR"]) else "PENDING_SENSEI"
 
-    final_photo_url = photo_url
+    final_photo_url = sanitize_photo_url(photo_url)
     upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads", "classifieds")
     os.makedirs(upload_dir, exist_ok=True)
 
@@ -201,7 +201,9 @@ async def update_classified(
                 f.write(content)
             item.photo_url = f"/static/uploads/classifieds/{unique_filename}"
     elif photo_url and photo_url.strip():
-        item.photo_url = photo_url.strip()
+        safe_url = sanitize_photo_url(photo_url)
+        if safe_url:
+            item.photo_url = safe_url
 
     db.commit()
     return RedirectResponse(url="/classifieds", status_code=303)

@@ -14,7 +14,7 @@ from app.security.rbac import (
 )
 from app.services.notifications import publish_event_notification
 from app.services.training_counts import sync_user_exam_readiness
-from app.utils import format_date_br, validate_image_upload, decode_and_validate_image
+from app.utils import format_date_br, validate_image_upload, decode_and_validate_image, sanitize_photo_url
 from app.version import VERSION
 
 router = APIRouter()
@@ -151,7 +151,7 @@ async def create_event(
     except ValueError:
         parsed_price = 0.0
 
-    final_photo_url = photo_url
+    final_photo_url = sanitize_photo_url(photo_url)
     upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads", "events")
     os.makedirs(upload_dir, exist_ok=True)
 
@@ -484,7 +484,9 @@ async def update_event(
                 f.write(content)
             event.photo_url = f"/static/uploads/events/{unique_filename}"
     elif photo_url and photo_url.strip():
-        event.photo_url = photo_url.strip()
+        safe_url = sanitize_photo_url(photo_url)
+        if safe_url:
+            event.photo_url = safe_url
 
     # Process Tasks on Update (preserva is_completed das tarefas existentes)
     task_ids_raw = form_data.getlist("task_ids")

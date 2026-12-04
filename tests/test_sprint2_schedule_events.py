@@ -8,6 +8,7 @@ Todos os testes usam banco SQLite temporário e isolado (`tmp_path`) com `PRAGMA
 O arquivo `rioaiki.db` de produção nunca é tocado (validado por guard de módulo).
 """
 
+import html
 import re
 import sys
 from pathlib import Path
@@ -603,7 +604,7 @@ def test_consolidated_training_count_and_exam_readiness_without_duplication(env)
     assert "39 aulas + 1 evento" in r_mgmt.text
     assert "1 aulas + 1 evento" in r_mgmt.text
     # Modal de edição deve receber apenas classes_total (39) para não duplicar eventos
-    assert "total_attendances: 39," in r_mgmt.text
+    assert '"total_attendances": 39' in html.unescape(r_mgmt.text)
 
     # 5. API de histórico /api/users/10/attendances retorna soma consolidada e evento
     r_att = c_sensei.get("/api/users/10/attendances")

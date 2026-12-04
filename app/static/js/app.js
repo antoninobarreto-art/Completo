@@ -1,11 +1,63 @@
 // RioAiki Application Interactive Javascript
 
 document.addEventListener('DOMContentLoaded', () => {
+    initCsrfProtection();
     initThemeToggle();
     initFilters();
     initModals();
     initNotificationsBell();
 });
+
+function getCsrfToken() {
+    const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+function injectCsrfInputIntoForm(form) {
+    if (!form || (form.method || '').toUpperCase() !== 'POST') return;
+    const token = getCsrfToken();
+    if (!token) return;
+    let input = form.querySelector('input[name="csrf_token"]');
+    if (!input) {
+        input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'csrf_token';
+        form.appendChild(input);
+    }
+    input.value = token;
+}
+
+function initCsrfProtection() {
+    document.querySelectorAll('form').forEach(injectCsrfInputIntoForm);
+    document.addEventListener('submit', (e) => {
+        if (e.target && e.target.tagName === 'FORM') {
+            injectCsrfInputIntoForm(e.target);
+        }
+    }, true);
+
+    if (window.fetch && !window.__dojochoCsrfFetchPatched) {
+        const origFetch = window.fetch.bind(window);
+        window.fetch = function (resource, init = {}) {
+            const method = (init.method || (resource instanceof Request ? resource.method : 'GET')).toUpperCase();
+            if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+                const urlStr = typeof resource === 'string' ? resource : (resource && resource.url ? resource.url : '');
+                const isSameOrigin = !urlStr || urlStr.startsWith('/') || urlStr.startsWith(window.location.origin);
+                if (isSameOrigin) {
+                    const token = getCsrfToken();
+                    if (token) {
+                        const headers = new Headers(init.headers || (resource instanceof Request ? resource.headers : undefined));
+                        if (!headers.has('X-CSRF-Token')) {
+                            headers.set('X-CSRF-Token', token);
+                        }
+                        init = Object.assign({}, init, { headers });
+                    }
+                }
+            }
+            return origFetch(resource, init);
+        };
+        window.__dojochoCsrfFetchPatched = true;
+    }
+}
 
 // Theme Toggle Functionality (Claro / Escuro com persistência localStorage para Desktop e Mobile)
 function initThemeToggle() {

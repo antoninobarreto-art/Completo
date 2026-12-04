@@ -375,7 +375,7 @@
                             <td>{{ student.supervisor_sensei.name if student.supervisor_sensei else 'Geral' }}</td>
                             <td>
                                 {% if current_user and current_user.get("role") in ["ADMIN", "SENSEI"] %}
-                                <button type="button" class="btn-approve-exam" onclick="approveStudentExam({{ student.id }}, '{{ student.name }}')" style="background: rgba(16, 185, 129, 0.15); color: #10B981; border: 1px solid rgba(16, 185, 129, 0.4); padding: 0.45rem 0.95rem; border-radius: 20px; font-weight: 700; font-size: 0.8rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; transition: var(--transition);" onmouseover="this.style.background='#10B981'; this.style.color='#000';" onmouseout="this.style.background='rgba(16, 185, 129, 0.15)'; this.style.color='#10B981';" title="Clique para aprovar o exame de graduação deste aluno">
+                                <button type="button" class="btn-approve-exam" data-student-name="{{ student.name }}" onclick="approveStudentExam({{ student.id }}, this.dataset.studentName)" style="background: rgba(16, 185, 129, 0.15); color: #10B981; border: 1px solid rgba(16, 185, 129, 0.4); padding: 0.45rem 0.95rem; border-radius: 20px; font-weight: 700; font-size: 0.8rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; transition: var(--transition);" onmouseover="this.style.background='#10B981'; this.style.color='#000';" onmouseout="this.style.background='rgba(16, 185, 129, 0.15)'; this.style.color='#10B981';" title="Clique para aprovar o exame de graduação deste aluno">
                                     <i class="fa-solid fa-circle-check"></i> APROVADO
                                 </button>
                                 {% else %}
@@ -967,7 +967,8 @@ function openBeltModal(rank, color, req, syllabusText, videoUrl) {
 
     title.innerText = rank + ' - Exame de Graduação';
     badge.innerText = color.toUpperCase();
-    reqSpan.innerHTML = '<i class="fa-solid fa-clock"></i> ' + (req ? req : 'Verificar com Sensei');
+    reqSpan.innerHTML = '<i class="fa-solid fa-clock"></i> ';
+    reqSpan.appendChild(document.createTextNode(req ? req : 'Verificar com Sensei'));
 
     // Estilizar cabeçalho de acordo com a cor da faixa
     const cLower = color.toLowerCase();

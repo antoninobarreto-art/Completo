@@ -5,6 +5,24 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.7.1] - 04/12/2026
+
+### Adicionado
+- **Caderno de Auditoria Completa (`AUDITORIA_COMPLETA_RECOMENDACOES_04122026.md`)**: Documentação consolidada da auditoria de segurança, operação, banco de dados e regras de negócio realizada sobre a `v2.7.0`.
+- **Proteção CSRF, CSP e HSTS (`app/main.py`)**: Adicionados middleware/validação CSRF, cabeçalhos de segurança `Content-Security-Policy` e `Strict-Transport-Security` (em produção), e sanitização de URLs de fotos (`sanitize_photo_url` em `app/utils.py`).
+- **Suítes de Testes de Auditoria e Segurança (`tests/test_prioridade_alta_auditoria.py`, `tests/test_security_xss_csrf_csp.py`)**: Adicionados 9 novos testes automatizados (totalizando 171 testes aprovados) cobrindo contagem pós-exame, hardening de recuperação de senha, deploy WAL, eliminação de Stored XSS, CSRF, CSP/HSTS e restrição de `new_password`.
+
+### Alterado / Refatorado
+- **Deploy Seguro com SQLite WAL (`deploy.sh`, `.gitignore`)**: Aprimorado o script de comissionamento `deploy.sh` para backup seguro compatível com SQLite em modo WAL e atualizadas as regras do `.gitignore` para ignorar artefatos auxiliares (`*.db-wal`, `*.db-shm`).
+- **Atualização de Versão e Documentação**: Versão oficial atualizada de `v2.7.0` para `v2.7.1` via `scripts/bump_version.py` (`app/version.py`), fallback de templates em `app/templates/base.html`, `README.md` e `CHANGELOG.md`.
+
+### Corrigido
+- **Eliminação de Stored XSS em Templates (`app/static/js/app.js`, `page1_dashboard.html`, `page2_management.html`, `page3_schedule.html`, `page4_classifieds.html`, `page6_financial.html`)**: Substituídos handlers `onclick` com interpolação direta por atributos `data-*`, delegação de eventos e `createTextNode`, e aplicada sanitização de URLs de mídia em rotas de gestão, eventos e classificados.
+- **Restrição de Redefinição de Senha e Rate Limiting (`app/routes/management.py`, `app/routes/auth_routes.py`, `app/templates/reset_password.html`, `app/security/rate_limiter.py`)**: Restringido o uso do campo `new_password` em atualizações administrativas e reforçado o fluxo de recuperação de senha com proteção contra abuso.
+- **Contagem de Treinos Pós-Exame, Gráfico Chart.js e Magic Bytes (`app/services/training_counts.py`, `app/routes/dashboard.py`, `app/templates/page1_dashboard.html`, `app/utils.py`)**: Corrigida a apuração de treinos contabilizados após exame de graduação, resolvidas cores dinâmicas do gráfico no Painel e ajustada a detecção de assinatura binária de arquivos `.doc`.
+
+---
+
 ## [2.7.0] - 04/12/2026
 
 ### Adicionado

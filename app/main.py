@@ -68,6 +68,22 @@ def _ensure_sprint1_schema(target_engine=None):
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_events_dojo_id ON events (dojo_id)"))
 
 
+def _ensure_sprint2_schema(target_engine=None):
+    """Migração segura e idempotente da Sprint 2 (v2.7.0) para aulas isoladas/extraordinárias."""
+    bind_engine = target_engine or engine
+    with bind_engine.begin() as conn:
+        sched_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(class_schedules)")).fetchall()]
+        if sched_cols:
+            if "is_extraordinary" not in sched_cols:
+                conn.execute(text("ALTER TABLE class_schedules ADD COLUMN is_extraordinary BOOLEAN NOT NULL DEFAULT 0"))
+            if "specific_date" not in sched_cols:
+                conn.execute(text("ALTER TABLE class_schedules ADD COLUMN specific_date TEXT"))
+            if "description" not in sched_cols:
+                conn.execute(text("ALTER TABLE class_schedules ADD COLUMN description TEXT"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_class_schedules_specific_date ON class_schedules (specific_date)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_class_schedules_is_extraordinary ON class_schedules (is_extraordinary)"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Iniciando {SYSTEM_NAME} - Versão: v{VERSION}")
@@ -94,6 +110,7 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(bind=engine)
     _ensure_class_session_status_column()
     _ensure_sprint1_schema(engine)
+    _ensure_sprint2_schema(engine)
     yield
 
 app = FastAPI(

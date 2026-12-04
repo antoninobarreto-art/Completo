@@ -103,6 +103,9 @@ class ClassSchedule(Base):
     end_time = Column(String, nullable=False)    # HH:MM
     title = Column(String, nullable=False)       # Aikido Geral, Aikido Infantil, Weapons/Bukiwaza, Advanced
     level = Column(String, default="Todos os Níveis")
+    is_extraordinary = Column(Boolean, nullable=False, default=False, index=True)
+    specific_date = Column(String, nullable=True, index=True)  # YYYY-MM-DD para aula isolada/extraordinária
+    description = Column(Text, nullable=True)
 
     dojo = relationship("Dojo", back_populates="schedules")
     instructor = relationship("User", foreign_keys=[instructor_sensei_id])

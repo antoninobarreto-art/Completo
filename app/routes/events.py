@@ -12,6 +12,7 @@ from app.security.rbac import (
     can_moderate_events_and_classifieds,
     get_instructor_dojo_ids,
 )
+from app.services.training_counts import sync_user_exam_readiness
 from app.utils import format_date_br, validate_image_upload, decode_and_validate_image
 from app.version import VERSION
 
@@ -262,6 +263,10 @@ def register_event(event_id: int, request: Request, db: Session = Depends(get_db
     if not existing:
         presence = EventPresence(event_id=event_id, user_id=user_id, status="CONFIRMED")
         db.add(presence)
+        db.flush()
+        user_obj = db.query(User).filter(User.id == user_id).first()
+        if user_obj:
+            sync_user_exam_readiness(db, user_obj)
         db.commit()
 
     return RedirectResponse(url="/events", status_code=303)
@@ -541,7 +546,11 @@ async def update_event(
 
         existing_presences = db.query(EventPresence).filter(EventPresence.event_id == event.id).all()
         for p in existing_presences:
-            p.status = "ATTENDED" if p.user_id in present_ids else "CONFIRMED"
+            p.status = "ATTENDED" if p.user_id in present_ids else "PENDING"
+        db.flush()
+        for p in existing_presences:
+            if p.status == "ATTENDED" and p.user:
+                sync_user_exam_readiness(db, p.user)
 
     # Process External Participants on Update (preserva/atualiza is_present sem apagar participantes)
     external_ids_raw = form_data.getlist("external_ids")

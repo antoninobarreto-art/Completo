@@ -6,14 +6,20 @@ import re
 import datetime
 
 from app.database import get_db
-from app.models import Dojo, User, GuestApproval, Classified, Event
+from app.models import Dojo, User, GuestApproval, Classified, Event, EventPresence
 from app.security.rbac import get_instructor_dojo_ids
+from app.services.training_counts import (
+    COUNTED_EVENT_PRESENCE_STATUSES,
+    extract_event_date_and_time,
+    get_user_training_summary,
+    get_users_training_summaries,
+)
 
 from app.utils import format_date_br, get_required_attendances
 from app.routes.management import get_next_belt_rank
 from app.version import VERSION
 from app.models import ClassSession, Attendance
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 router = APIRouter()
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates"))
@@ -89,6 +95,38 @@ def get_chart_data(request: Request, start_date: str = None, end_date: str = Non
         if month_str not in data_by_month:
             data_by_month[month_str] = {"attendances": 0}
         data_by_month[month_str]["attendances"] += 1
+
+    # Sum confirmed event presences within [start_date, end_date]
+    ev_query = (
+        db.query(Event.date_time, EventPresence.user_id, EventPresence.event_id)
+        .join(EventPresence, Event.id == EventPresence.event_id)
+        .filter(
+            func.upper(func.trim(EventPresence.status)).in_(COUNTED_EVENT_PRESENCE_STATUSES),
+            or_(Event.status.is_(None), func.upper(func.trim(Event.status)) != "CANCELLED"),
+        )
+    )
+    if dojo_id:
+        ev_query = ev_query.filter(Event.dojo_id == dojo_id)
+    elif inst_dojo_ids is not None:
+        if inst_dojo_ids:
+            ev_query = ev_query.filter(Event.dojo_id.in_(inst_dojo_ids))
+        else:
+            ev_query = ev_query.filter(Event.id == -1)
+
+    start_bound = f"{start_date}-01"
+    end_bound = f"{end_date}-31"
+    seen_ev_pairs: set[tuple[int, int]] = set()
+    for ev_dt, ev_uid, ev_id in ev_query.all():
+        pair = (int(ev_uid), int(ev_id))
+        if pair in seen_ev_pairs:
+            continue
+        ev_date_iso, _ = extract_event_date_and_time(ev_dt)
+        if ev_date_iso and start_bound <= ev_date_iso <= end_bound:
+            seen_ev_pairs.add(pair)
+            m_str = ev_date_iso[:7]
+            if m_str not in data_by_month:
+                data_by_month[m_str] = {"attendances": 0}
+            data_by_month[m_str]["attendances"] += 1
         
     # Fetch all active students to calculate historical active count
     user_query = db.query(User.start_date).filter(User.role == "STUDENT", User.is_active == True)
@@ -183,6 +221,7 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
         student_obj = db.query(User).options(joinedload(User.dojo)).filter(User.id == user_id).first()
 
         if student_obj:
+            summary = get_user_training_summary(db, student_obj)
             att_rows = (
                 db.query(Attendance)
                 .join(ClassSession, Attendance.session_id == ClassSession.id)
@@ -201,23 +240,58 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
                 is_inter_dojo = bool(
                     att.is_guest or (student_obj.dojo_id is not None and sess.dojo_id != student_obj.dojo_id)
                 )
+                is_extraordinary = bool(sess.schedule and sess.schedule.is_extraordinary)
                 student_attendance_history.append({
                     "date": sess.date,
                     "schedule_title": sess.schedule.title if sess.schedule else "Treino Regular",
                     "dojo_name": sess.dojo.name if sess.dojo else "RioAiki Dojo",
                     "is_inter_dojo": is_inter_dojo,
+                    "is_extraordinary": is_extraordinary,
+                    "is_event": False,
                     "notes": (sess.notes or "").strip(),
                 })
 
+            ev_pres_rows = (
+                db.query(EventPresence)
+                .join(Event, EventPresence.event_id == Event.id)
+                .options(joinedload(EventPresence.event).joinedload(Event.dojo))
+                .filter(
+                    EventPresence.user_id == user_id,
+                    func.upper(func.trim(EventPresence.status)).in_(COUNTED_EVENT_PRESENCE_STATUSES),
+                    or_(Event.status.is_(None), func.upper(func.trim(Event.status)) != "CANCELLED"),
+                )
+                .all()
+            )
+            seen_ev_ids: set[int] = set()
+            for ep in ev_pres_rows:
+                ev = ep.event
+                if not ev or ev.id in seen_ev_ids:
+                    continue
+                seen_ev_ids.add(ev.id)
+                ev_date_iso, ev_time = extract_event_date_and_time(ev.date_time)
+                student_attendance_history.append({
+                    "date": ev_date_iso or (ev.date_time or "")[:10],
+                    "schedule_title": ev.title or "Evento RioAiki",
+                    "dojo_name": ev.dojo.name if ev.dojo else (ev.location or "Evento RioAiki"),
+                    "is_inter_dojo": False,
+                    "is_extraordinary": False,
+                    "is_event": True,
+                    "notes": f"Evento ({ev_time})" if ev_time else "Evento / Seminário",
+                })
+
+            student_attendance_history.sort(key=lambda item: item.get("date") or "", reverse=True)
+
             current_rank = student_obj.belt_rank or "Mukyu"
             req_att = get_required_attendances(current_rank)
-            total_att = max(student_obj.total_attendances or 0, len(att_rows))
+            total_att = summary["total_trainings"]
             progress_pct = min(100, int((total_att / req_att) * 100)) if req_att > 0 else 100
             is_ready = bool(student_obj.ready_for_exam) or (total_att >= req_att)
             student_evolution = {
                 "current_rank": current_rank,
                 "next_rank": get_next_belt_rank(current_rank),
                 "total_attendances": total_att,
+                "classes_count": summary["classes_total"],
+                "events_count": summary["events_count"],
                 "req_attendances": req_att,
                 "progress_pct": progress_pct,
                 "ready_for_exam": is_ready,
@@ -225,19 +299,55 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
     elif is_instructor and user_id:
         # Para INSTRUTOR: visão gerencial filtrada aos dojos vinculados + moderação de classificados
         if inst_dojo_ids:
-            ready_for_exam = db.query(User).filter(
-                User.ready_for_exam == True,
-                User.is_active == True,
-                User.dojo_id.in_(inst_dojo_ids),
-            ).all()
+            scope_users = (
+                db.query(User)
+                .options(joinedload(User.dojo), joinedload(User.supervisor_sensei))
+                .filter(User.is_active == True, User.dojo_id.in_(inst_dojo_ids))
+                .all()
+            )
         else:
-            ready_for_exam = []
+            scope_users = []
+        scope_summaries = get_users_training_summaries(db, scope_users)
+        ready_for_exam = [
+            u
+            for u in scope_users
+            if u.ready_for_exam
+            or (
+                u.role == "STUDENT"
+                and scope_summaries[u.id]["total_trainings"] >= get_required_attendances(u.belt_rank)
+            )
+        ]
+        for st in ready_for_exam:
+            st_sum = scope_summaries.get(st.id, {})
+            setattr(st, "consolidated_attendances", st_sum.get("total_trainings", st.total_attendances or 0))
+            setattr(st, "classes_attendances", st_sum.get("classes_total", st.total_attendances or 0))
+            setattr(st, "events_attendances", st_sum.get("events_count", 0))
         pending_guests = []
         pending_classifieds = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").all()
         student_obj = None
     else:
         # Para SENSEI e ADMIN: visão gerencial completa
-        ready_for_exam = db.query(User).filter(User.ready_for_exam == True, User.is_active == True).all()
+        scope_users = (
+            db.query(User)
+            .options(joinedload(User.dojo), joinedload(User.supervisor_sensei))
+            .filter(User.is_active == True)
+            .all()
+        )
+        scope_summaries = get_users_training_summaries(db, scope_users)
+        ready_for_exam = [
+            u
+            for u in scope_users
+            if u.ready_for_exam
+            or (
+                u.role == "STUDENT"
+                and scope_summaries[u.id]["total_trainings"] >= get_required_attendances(u.belt_rank)
+            )
+        ]
+        for st in ready_for_exam:
+            st_sum = scope_summaries.get(st.id, {})
+            setattr(st, "consolidated_attendances", st_sum.get("total_trainings", st.total_attendances or 0))
+            setattr(st, "classes_attendances", st_sum.get("classes_total", st.total_attendances or 0))
+            setattr(st, "events_attendances", st_sum.get("events_count", 0))
         pending_guests = db.query(GuestApproval).filter(GuestApproval.status == "PENDING").all()
         pending_classifieds = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").all()
         student_obj = None

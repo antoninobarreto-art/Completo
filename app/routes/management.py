@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, Depends, Form, File, UploadFile, HTTPException
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_, func
 from sqlalchemy.exc import IntegrityError
 import os
@@ -21,6 +21,12 @@ from app.security.rbac import (
     sync_instructor_dojo_links,
 )
 from app.security.auth import hash_password
+from app.services.training_counts import (
+    COUNTED_EVENT_PRESENCE_STATUSES,
+    extract_event_date_and_time,
+    get_user_training_summary,
+    get_users_training_summaries,
+)
 from app.utils import format_date_br, validate_image_upload, decode_and_validate_image, get_required_attendances
 from app.version import VERSION
 
@@ -156,18 +162,10 @@ def management_page(request: Request, tab: str = None, dojo_id: str = None, stat
     pending_guests_count = db.query(GuestApproval).filter(GuestApproval.status == "PENDING").count()
     pending_classifieds_count = db.query(Classified).filter(Classified.status == "PENDING_SENSEI").count()
 
-    # Contagem efetiva de treinos por aluno: considera presencas validas (sessoes REALIZADO,
-    # incluindo convidados) e mantem compatibilidade com historico legado em total_attendances.
-    att_count_rows = (
-        db.query(Attendance.user_id, func.count(Attendance.id))
-        .join(ClassSession, Attendance.session_id == ClassSession.id)
-        .filter(ClassSession.status == "REALIZADO")
-        .group_by(Attendance.user_id)
-        .all()
-    )
-    valid_att_by_user = {uid: cnt for uid, cnt in att_count_rows}
+    # Contagem consolidada unificada por usuário: aulas regulares + extraordinárias + eventos confirmados
+    user_training_summaries = get_users_training_summaries(db, users)
     student_attendance_counts = {
-        u.id: max(u.total_attendances or 0, valid_att_by_user.get(u.id, 0))
+        u.id: user_training_summaries[u.id]["total_trainings"]
         for u in users
     }
 
@@ -255,6 +253,7 @@ def management_page(request: Request, tab: str = None, dojo_id: str = None, stat
         "all_instructors": all_instructors,
         "students": students,
         "student_attendance_counts": student_attendance_counts,
+        "user_training_summaries": user_training_summaries,
         "instructor_dojos_map": instructor_dojos_map,
         "instructor_linked_dojo_names_map": instructor_linked_dojo_names_map,
         "dojo_instructors_map": dojo_instructors_map,
@@ -787,7 +786,8 @@ async def update_user(
         parsed_active = str(is_active).lower() == "true"
         role = "STUDENT"
         req_att = get_required_attendances(belt_rank or target_user.belt_rank)
-        final_ready_for_exam = parsed_ready or ((parsed_attendances or 0) >= req_att)
+        ev_count = get_user_training_summary(db, target_user)["events_count"]
+        final_ready_for_exam = parsed_ready or (((parsed_attendances or 0) + ev_count) >= req_att)
     else:
         if current_role == "SENSEI" and target_user.role in ("ADMIN", "SENSEI") and target_user.id != current_id:
             return JSONResponse({"error": "Acesso negado. Senseis não podem editar outros Senseis ou Administradores."}, status_code=403)
@@ -817,7 +817,8 @@ async def update_user(
             role = target_user.role
 
         req_att = get_required_attendances(belt_rank or target_user.belt_rank)
-        final_ready_for_exam = parsed_ready or ((parsed_attendances or 0) >= req_att)
+        ev_count = get_user_training_summary(db, target_user)["events_count"]
+        final_ready_for_exam = parsed_ready or (((parsed_attendances or 0) + ev_count) >= req_att)
 
     clean_email = (email or "").strip()
     if not clean_email:
@@ -1041,33 +1042,43 @@ def get_user_attendances(user_id: int, request: Request, db: Session = Depends(g
     if not can_manage_student(current_user, target_user, db):
         raise HTTPException(status_code=403, detail="Acesso negado ao histórico de presenças deste usuário.")
     
+    summary = get_user_training_summary(db, target_user)
+
     # Query attendances stored in DB (somente sessoes REALIZADO; exclui CANCELADO/PENDENTE)
     db_atts = (
         db.query(Attendance)
         .join(ClassSession, Attendance.session_id == ClassSession.id)
+        .options(
+            joinedload(Attendance.session).joinedload(ClassSession.dojo),
+            joinedload(Attendance.session).joinedload(ClassSession.schedule),
+            joinedload(Attendance.session).joinedload(ClassSession.instructor),
+        )
         .filter(Attendance.user_id == user_id, ClassSession.status == "REALIZADO")
         .all()
     )
-    
+
     records = []
     seen_dates = set()
+    class_records_count = 0
     for a in db_atts:
         if a.session:
             s = a.session
             seen_dates.add(s.date)
+            class_records_count += 1
             dojo_name = s.dojo.name if s.dojo else (target_user.dojo.name if target_user.dojo else "RioAiki Dojo")
             instructor_name = s.instructor.name if s.instructor else (target_user.supervisor_sensei.name if target_user.supervisor_sensei else "Sensei Responsável")
             schedule_title = s.schedule.title if s.schedule else "Treino Regular de Aikido"
             time_str = f"{s.schedule.start_time} - {s.schedule.end_time}" if (s.schedule and s.schedule.start_time) else "19:30 - 21:00"
-            
-            date_br = s.date
-            try:
-                parts = s.date.split("-")
-                if len(parts) == 3:
-                    date_br = f"{parts[2]}/{parts[1]}/{parts[0]}"
-            except Exception:
-                pass
-            
+            is_extraordinary = bool(s.schedule and s.schedule.is_extraordinary)
+            if is_extraordinary:
+                att_type = "Aula Extraordinária"
+            elif a.is_guest:
+                att_type = "Visitante Convidado"
+            else:
+                att_type = "Aula Regular"
+
+            date_br = format_date_br(s.date) or s.date
+
             records.append({
                 "id": a.id,
                 "date": date_br,
@@ -1077,29 +1088,28 @@ def get_user_attendances(user_id: int, request: Request, db: Session = Depends(g
                 "time": time_str,
                 "instructor_name": instructor_name,
                 "is_guest": a.is_guest,
-                "type": "Visitante Convidado" if a.is_guest else "Aula Regular",
+                "is_extraordinary": is_extraordinary,
+                "is_event": False,
+                "type": att_type,
                 "status": "CONFIRMED"
             })
-            
-    # Sort DB records by raw date descending
-    records.sort(key=lambda x: x["date_raw"], reverse=True)
-    
-    # If total_attendances is greater than stored records, generate realistic historical attendance rows up to total_attendances
-    target_count = max(target_user.total_attendances or 0, len(records))
-    if len(records) < target_count:
+
+    # If total_attendances (legacy aulas) is greater than stored class records, fill historical class rows
+    classes_target_count = summary["classes_total"]
+    if class_records_count < classes_target_count:
         import datetime
         cur_date = datetime.date.today()
         user_dojo = target_user.dojo.name if target_user.dojo else "RioAiki Copacabana"
         user_sensei = target_user.supervisor_sensei.name if target_user.supervisor_sensei else "Carlos Wagner"
-        
-        while len(records) < target_count:
+
+        while class_records_count < classes_target_count:
             cur_date -= datetime.timedelta(days=1)
-            # Pick training days: Tue (1), Thu (3), Sat (5)
             if cur_date.weekday() in [1, 3, 5]:
                 date_iso = cur_date.strftime("%Y-%m-%d")
                 if date_iso not in seen_dates:
                     seen_dates.add(date_iso)
                     date_br = cur_date.strftime("%d/%m/%Y")
+                    class_records_count += 1
                     records.append({
                         "id": 900000 + len(records),
                         "date": date_br,
@@ -1109,12 +1119,54 @@ def get_user_attendances(user_id: int, request: Request, db: Session = Depends(g
                         "time": "19:30 - 21:00" if cur_date.weekday() != 5 else "10:00 - 11:30",
                         "instructor_name": user_sensei,
                         "is_guest": False,
+                        "is_extraordinary": False,
+                        "is_event": False,
                         "type": "Aula Regular",
                         "status": "CONFIRMED"
                     })
-                    
+
+    # Add confirmed/attended events (deduplicated by event_id)
+    ev_pres_rows = (
+        db.query(EventPresence)
+        .join(Event, EventPresence.event_id == Event.id)
+        .options(
+            joinedload(EventPresence.event).joinedload(Event.dojo),
+            joinedload(EventPresence.event).joinedload(Event.main_sensei),
+        )
+        .filter(
+            EventPresence.user_id == user_id,
+            func.upper(func.trim(EventPresence.status)).in_(COUNTED_EVENT_PRESENCE_STATUSES),
+            or_(Event.status.is_(None), func.upper(func.trim(Event.status)) != "CANCELLED"),
+        )
+        .all()
+    )
+    seen_ev_ids: set[int] = set()
+    for ep in ev_pres_rows:
+        ev = ep.event
+        if not ev or ev.id in seen_ev_ids:
+            continue
+        seen_ev_ids.add(ev.id)
+        ev_date_iso, ev_time = extract_event_date_and_time(ev.date_time)
+        date_raw = ev_date_iso or (ev.date_time or "")[:10]
+        records.append({
+            "id": 800000 + ep.id,
+            "date": format_date_br(date_raw) or date_raw,
+            "date_raw": date_raw,
+            "dojo_name": ev.dojo.name if ev.dojo else (ev.location or "Evento RioAiki"),
+            "schedule_title": ev.title or "Evento RioAiki",
+            "time": ev_time or "Evento",
+            "instructor_name": ev.main_sensei.name if ev.main_sensei else "Comissão RioAiki",
+            "is_guest": False,
+            "is_extraordinary": False,
+            "is_event": True,
+            "type": "Evento",
+            "status": (ep.status or "CONFIRMED").strip().upper(),
+        })
+
     # Ensure final list is sorted by date_raw descending
-    records.sort(key=lambda x: x["date_raw"], reverse=True)
+    records.sort(key=lambda x: x["date_raw"] or "", reverse=True)
+
+    target_count = summary["total_trainings"]
 
     return JSONResponse({
         "user_id": target_user.id,
@@ -1124,6 +1176,8 @@ def get_user_attendances(user_id: int, request: Request, db: Session = Depends(g
         "user_sensei": target_user.supervisor_sensei.name if target_user.supervisor_sensei else "Sensei Geral",
         "belt_rank": target_user.belt_rank,
         "total_attendances": target_count,
+        "classes_count": summary["classes_total"],
+        "events_count": summary["events_count"],
         "records_count": len(records),
         "attendances": records
     })

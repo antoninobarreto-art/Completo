@@ -116,6 +116,7 @@
                 ],
                 students: [
                     {% for st in students_list %}
+                    {% set st_sum = user_training_summaries.get(st.id, {'total_trainings': st.total_attendances or 0, 'classes_total': st.total_attendances or 0, 'events_count': 0}) %}
                     {
                         id: {{ st.id }},
                         name: '{{ st.name|replace('\'', '\\\'') }}',
@@ -128,9 +129,12 @@
                         birth_date: '{{ (st.birth_date or '')|replace('\'', '\\\'') }}',
                         start_date: '{{ st.start_date or '' }}',
                         last_exam_date: '{{ st.last_exam_date or '' }}',
-                        total_attendances: {{ st.total_attendances or 0 }},
+                        total_attendances: {{ st_sum.classes_total }},
+                        consolidated_attendances: {{ st_sum.total_trainings }},
+                        classes_count: {{ st_sum.classes_total }},
+                        events_count: {{ st_sum.events_count }},
                         req_attendances: {{ st.belt_rank|req_attendances }},
-                        ready_for_exam: {{ 'true' if st.ready_for_exam else 'false' }},
+                        ready_for_exam: {{ 'true' if (st.ready_for_exam or st_sum.total_trainings >= (st.belt_rank|req_attendances)) else 'false' }},
                         is_active: {{ 'true' if st.is_active else 'false' }},
                         blood_type: '{{ (st.blood_type or "Não Informado") if can_view_health(st) else "Não Informado" }}',
                         health_insurance: '{{ ((st.health_insurance or "")|replace('\'', '\\\'')) if can_view_health(st) else "" }}',
@@ -248,6 +252,7 @@
     <!-- GRID DE SENSEIS -->
     <div class="grid-dynamic grid-cols-3" id="grid-senseis" style="display: grid; width: 100%; max-width: 100%; box-sizing: border-box; gap: 1.25rem; grid-template-columns: repeat(3, minmax(0, 1fr));">
         {% for sensei in senseis %}
+        {% set sensei_sum = user_training_summaries.get(sensei.id, {'total_trainings': sensei.total_attendances or 0, 'classes_total': sensei.total_attendances or 0, 'events_count': 0}) %}
         <div class="member-card sensei-card-item" 
              style="min-width: 0; width: 100%; box-sizing: border-box; overflow: hidden;"
              data-name="{{ sensei.name.lower() }}" 
@@ -292,7 +297,14 @@
                     <i class="fa-solid fa-link" style="color: var(--accent-cyan);"></i> Dojos Vinculados: <strong>{{ linked_names|join(', ') if linked_names else 'Nenhum' }}</strong>
                 </div>
                 {% endif %}
-                <div><i class="fa-solid fa-clock-rotate-left" style="color: var(--accent-cyan);"></i> Total de Treinos: <strong style="color: var(--accent-cyan); font-size: 0.95rem;">{{ sensei.total_attendances }}</strong> <small style="color: var(--text-dim);">(Ver aulas)</small></div>
+                <div>
+                    <i class="fa-solid fa-clock-rotate-left" style="color: var(--accent-cyan);"></i> Total de Treinos: <strong style="color: var(--accent-cyan); font-size: 0.95rem;">{{ sensei_sum.total_trainings }}</strong>
+                    {% if sensei_sum.events_count > 0 %}
+                        <small style="color: var(--text-dim);">({{ sensei_sum.classes_total }} aulas + {{ sensei_sum.events_count }} evento{{ 's' if sensei_sum.events_count != 1 else '' }})</small>
+                    {% else %}
+                        <small style="color: var(--text-dim);">(Ver aulas)</small>
+                    {% endif %}
+                </div>
             </div>
 
             {% if current_user and (current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and (current_user.sub|int == sensei.id or sensei.role == 'INSTRUCTOR')) or (current_user.role == 'INSTRUCTOR' and current_user.sub|int == sensei.id)) %}
@@ -310,7 +322,7 @@
                     birth_date: '{{ (sensei.birth_date or "")|replace("'", "\\'") }}',
                     start_date: '{{ sensei.start_date or '' }}',
                     last_exam_date: '{{ sensei.last_exam_date or '' }}',
-                    total_attendances: {{ sensei.total_attendances or 0 }},
+                    total_attendances: {{ sensei_sum.classes_total }},
                     ready_for_exam: {{ 'true' if sensei.ready_for_exam else 'false' }},
                     is_active: {{ 'true' if sensei.is_active else 'false' }},
                     blood_type: '{{ (sensei.blood_type or "Não Informado") if can_view_health(sensei) else "Não Informado" }}',
@@ -403,7 +415,8 @@
              data-sensei="{{ student.supervisor_sensei_id }}"
              data-status="{% if student.is_active %}active{% else %}inactive{% endif %}">
             
-            {% set student_total_att = student_attendance_counts.get(student.id, student.total_attendances or 0) %}
+            {% set st_sum = user_training_summaries.get(student.id, {'total_trainings': student.total_attendances or 0, 'classes_total': student.total_attendances or 0, 'events_count': 0}) %}
+            {% set student_total_att = st_sum.total_trainings %}
             <div class="member-header">
                 {% if student.photo_url and student.photo_url.strip() %}
                 <img src="{{ student.photo_url }}" alt="{{ student.name }}" class="member-avatar" style="width: 48px; height: 48px; min-width: 48px; border-radius: 50%; object-fit: cover; flex-shrink: 0;" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';">
@@ -434,12 +447,19 @@
                     <div title="Dojo: {{ student.dojo.name if student.dojo else 'Não Atribuído' }}" style="min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="fa-solid fa-torii-gate" style="color: var(--accent-cyan);"></i> Dojo: <strong>{{ student.dojo.name if student.dojo else 'Não Atribuído' }}</strong></div>
                     <span style="font-size: 0.7rem; color: var(--accent-cyan); font-weight: 700; background: rgba(56, 189, 248, 0.12); padding: 1px 6px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.3); white-space: nowrap; flex-shrink: 0;"><i class="fa-solid fa-list-check"></i> Histórico</span>
                 </div>
-                <div><i class="fa-solid fa-dumbbell" style="color: var(--accent-emerald);"></i> Total de Treinos: <strong style="color: var(--accent-emerald); font-size: 0.95rem;">{{ student_total_att }}</strong> <small style="color: var(--text-dim);">(Ver aulas)</small></div>
+                <div>
+                    <i class="fa-solid fa-dumbbell" style="color: var(--accent-emerald);"></i> Total de Treinos: <strong style="color: var(--accent-emerald); font-size: 0.95rem;">{{ student_total_att }}</strong>
+                    {% if st_sum.events_count > 0 %}
+                        <small style="color: var(--text-dim);">({{ st_sum.classes_total }} aulas + {{ st_sum.events_count }} evento{{ 's' if st_sum.events_count != 1 else '' }})</small>
+                    {% else %}
+                        <small style="color: var(--text-dim);">(Ver aulas)</small>
+                    {% endif %}
+                </div>
             </div>
 
             <div class="member-meta">
                 <div>
-                    {% if student.ready_for_exam %}
+                    {% if student.ready_for_exam or (student_total_att >= (student.belt_rank|req_attendances)) %}
                         <span style="color: var(--accent-emerald); font-weight: 700; font-size: 0.75rem;"><i class="fa-solid fa-circle-check"></i> Apto a Exame</span>
                     {% else %}
                         <span style="color: var(--text-dim); font-size: 0.75rem;">Em evolução</span>
@@ -460,8 +480,8 @@
                         birth_date: '{{ (student.birth_date or "")|replace("'", "\\'") }}',
                         start_date: '{{ student.start_date or '' }}',
                         last_exam_date: '{{ student.last_exam_date or '' }}',
-                        total_attendances: {{ student_total_att }},
-                        ready_for_exam: {{ 'true' if student.ready_for_exam else 'false' }},
+                        total_attendances: {{ st_sum.classes_total }},
+                        ready_for_exam: {{ 'true' if (student.ready_for_exam or (student_total_att >= (student.belt_rank|req_attendances))) else 'false' }},
                         is_active: {{ 'true' if student.is_active else 'false' }},
                         blood_type: '{{ (student.blood_type or "Não Informado") if can_view_health(student) else "Não Informado" }}',
                         health_insurance: '{{ ((student.health_insurance or "")|replace("\'", "\\\'")) if can_view_health(student) else "" }}',
@@ -1492,7 +1512,10 @@ function openDojoDetailsModal(data) {
                     </div>
                 </td>
                 <td><span class="badge badge-primary" style="font-size: 0.75rem;">${escapeHtml(st.belt_rank)}</span></td>
-                <td><strong style="color: var(--accent-cyan); font-size: 1rem;">${escapeHtml(st.total_attendances)}</strong> / ${escapeHtml(req)} treinos</td>
+                <td>
+                    <strong style="color: var(--accent-cyan); font-size: 1rem;">${escapeHtml(st.consolidated_attendances ?? st.total_attendances)}</strong> / ${escapeHtml(req)} treinos
+                    ${(st.events_count || 0) > 0 ? `<br><small style="color: var(--text-dim); font-size: 0.72rem;">(${escapeHtml(st.classes_count)} aulas + ${escapeHtml(st.events_count)} evento${st.events_count === 1 ? '' : 's'})</small>` : ''}
+                </td>
                 <td>
                     ${st.ready_for_exam 
                         ? '<span class="badge badge-emerald" style="font-size: 0.75rem;"><i class="fa-solid fa-circle-check"></i> Apto a Exame</span>' 
@@ -2170,7 +2193,10 @@ function applyStudentAttendancesFilter() {
                 <span style="color: #e2e8f0; font-weight: 600;"><i class="fa-solid fa-torii-gate" style="color: var(--accent-cyan); margin-right: 0.25rem; font-size: 0.75rem;"></i> ${escapeHtml(a.dojo_name)}</span>
             </td>
             <td style="padding: 0.65rem 0.75rem;">
-                <div style="color: white; font-weight: 500;">${escapeHtml(a.schedule_title)}</div>
+                <div style="color: white; font-weight: 500;">
+                    ${escapeHtml(a.schedule_title)}
+                    ${a.is_event ? '<span class="badge badge-primary" style="font-size: 0.65rem; margin-left: 0.35rem;">Evento</span>' : (a.is_extraordinary ? '<span class="badge badge-amber" style="font-size: 0.65rem; margin-left: 0.35rem;">Extraordinária</span>' : '')}
+                </div>
                 <small style="color: var(--text-dim);">${escapeHtml(a.time)}</small>
             </td>
             <td style="padding: 0.65rem 0.75rem; color: var(--text-muted);">

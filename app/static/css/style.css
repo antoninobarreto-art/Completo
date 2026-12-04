@@ -433,6 +433,16 @@ body.light-theme .diario-card {
   border-color: #E2E8F0;
 }
 
+body.light-theme .diario-card-extraordinary {
+  background: #FFFBEB;
+  border-color: #FCD34D;
+}
+
+body.light-theme .diario-event-card {
+  background: #F5F3FF;
+  border-color: #C4B5FD;
+}
+
 /* CUSTOM STYLES FOR FILE INPUTS & STUDENT CHECKLIST IN CHAMADA MODAL */
 .form-file-input {
   width: 100%;
@@ -1278,6 +1288,21 @@ body.light-theme input[type="checkbox"]:checked {
 .stripe-blue::before { background: #06B6D4; }
 .stripe-purple::before { background: #8B5CF6; }
 .stripe-black::before { background: #64748B; }
+.stripe-event::before { background: linear-gradient(180deg, #8B5CF6 0%, #06B6D4 100%); }
+
+.diario-card-extraordinary {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.08) 0%, var(--bg-card) 45%);
+}
+
+.diario-event-card {
+  border-color: rgba(139, 92, 246, 0.5);
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.14) 0%, rgba(15, 23, 42, 0.92) 100%);
+}
+
+.diario-event-card:hover {
+  border-color: rgba(167, 139, 250, 0.85);
+}
 
 .diario-card-header {
   display: flex;

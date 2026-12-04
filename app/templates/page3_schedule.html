@@ -8,10 +8,13 @@
         <h1 class="page-title"><i class="fa-solid fa-clipboard-list" style="color: var(--primary);"></i> Diários de Aula</h1>
         <p class="page-subtitle">Grade semanal de horários do Grupo RioAiki com lista de presenças e diários de treino.</p>
     </div>
-    <div style="display: flex; gap: 0.5rem;">
+    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
         {% if current_user and (current_user.role == 'ADMIN' or manageable_dojos|length > 0) %}
-        <button class="btn btn-emerald" data-modal="modal-new-schedule">
+        <button type="button" class="btn btn-emerald" onclick="openNewScheduleModal(false)">
             <i class="fa-solid fa-plus"></i> Novo Horário
+        </button>
+        <button type="button" class="btn btn-primary" onclick="openNewScheduleModal(true)">
+            <i class="fa-solid fa-bolt"></i> Nova Aula Extraordinária
         </button>
         {% endif %}
         <button class="btn btn-amber" data-modal="modal-request-guest">
@@ -64,6 +67,7 @@
             <option value="Realizado">Realizado</option>
             <option value="Pendente">Pendente</option>
             <option value="Cancelado">Cancelado</option>
+            <option value="Evento">Eventos</option>
         </select>
     </div>
 </div>
@@ -78,7 +82,7 @@
 
         {% for item in col.cards %}
         {% set can_edit_card = current_user and (current_user.role == 'ADMIN' or item.schedule.dojo_id in allowed_dojo_ids) %}
-        <div class="diario-card {{ item.stripe }} filterable-item" 
+        <div class="diario-card {{ item.stripe }}{% if item.is_extraordinary %} diario-card-extraordinary{% endif %} filterable-item" 
              data-dojo="{{ item.schedule.dojo_id }}" 
              data-status="{{ item.status }}"
              {% if can_edit_card %}
@@ -100,15 +104,24 @@
                         <i class="fa-solid fa-file-lines" style="color: var(--accent-amber); font-size: 0.75rem; margin-right: 4px;" title="Anexo / Plano de Aula"></i>
                     {% endif %}
                     {% if can_edit_card %}
-                    <i class="fa-solid fa-ellipsis diario-menu" title="Editar Horário" onclick="event.stopPropagation(); openEditScheduleModal({{ item.schedule.id }}, {{ item.schedule.dojo_id }}, '{{ item.schedule.weekday }}', '{{ item.schedule.title|replace('\'', '\\\'') }}', '{{ item.schedule.start_time }}', '{{ item.schedule.end_time }}', {{ item.schedule.instructor_sensei_id or 'null' }})"></i>
+                    <i class="fa-solid fa-ellipsis diario-menu" title="Editar Horário" onclick='event.stopPropagation(); openEditScheduleModal({{ item.schedule.id }}, {{ item.schedule.dojo_id }}, {{ item.schedule.weekday|tojson }}, {{ item.schedule.title|tojson }}, {{ item.schedule.start_time|tojson }}, {{ item.schedule.end_time|tojson }}, {{ item.schedule.instructor_sensei_id or "null" }}, {{ "true" if item.is_extraordinary else "false" }}, {{ (item.specific_date or "")|tojson }}, {{ (item.description or "")|tojson }})'></i>
                     {% else %}
                     <i class="fa-solid fa-lock" title="Somente leitura (Dojo não vinculado)" style="color: var(--text-dim); font-size: 0.72rem;"></i>
                     {% endif %}
                 </div>
             </div>
 
+            {% if item.is_extraordinary %}
+            <div style="margin-top: 0.15rem;">
+                <span class="badge badge-amber" style="font-size: 0.68rem;"><i class="fa-solid fa-bolt"></i> Aula Extraordinária</span>
+            </div>
+            {% endif %}
+
             <div class="diario-dojo">{{ item.schedule.dojo.name }}</div>
             <div class="diario-discipline">Aikidô - {{ item.schedule.title }}</div>
+            {% if item.description %}
+            <div style="font-size: 0.72rem; color: var(--text-muted); font-style: italic;">{{ item.description }}</div>
+            {% endif %}
             <div class="diario-instructor">{{ item.schedule.instructor.name if item.schedule.instructor else 'Sensei RioAiki' }}</div>
 
             <div class="diario-footer" style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;">
@@ -125,11 +138,42 @@
                 {% endif %}
             </div>
         </div>
-        {% else %}
+        {% endfor %}
+
+        {% for ev_item in col.events %}
+        <div class="diario-card diario-event-card stripe-event filterable-item"
+             data-dojo="{{ ev_item.dojo_id or 'all' }}"
+             data-status="Evento"
+             onclick="window.location.href='{{ ev_item.detail_url }}'">
+            <div class="diario-card-header">
+                <span class="diario-time" style="color: var(--accent-cyan);">
+                    <i class="fa-regular fa-clock"></i> {{ ev_item.time_str }}
+                </span>
+                <span class="badge badge-primary" style="font-size: 0.68rem;">
+                    <i class="fa-solid fa-bullhorn"></i> EVENTO
+                </span>
+            </div>
+            <div class="diario-dojo">{{ ev_item.event.title }}</div>
+            <div class="diario-discipline">
+                <i class="fa-solid fa-location-dot" style="color: var(--accent-cyan);"></i> {{ ev_item.dojo_name }}
+            </div>
+            <div class="diario-instructor">{{ ev_item.sensei_name }}</div>
+            <div class="diario-footer" style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;">
+                <span style="font-size: 0.74rem; color: var(--text-muted); font-weight: 600;">
+                    <i class="fa-solid fa-user-check" style="color: var(--accent-emerald);"></i> {{ ev_item.presences_count }} confirmado(s)
+                </span>
+                <a href="{{ ev_item.detail_url }}" onclick="event.stopPropagation();" style="font-size: 0.72rem; color: var(--accent-cyan); font-weight: 700; text-decoration: none;">
+                    Ver Evento <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                </a>
+            </div>
+        </div>
+        {% endfor %}
+
+        {% if col.cards|length == 0 and col.events|length == 0 %}
         <div style="text-align: center; color: var(--text-dim); font-size: 0.8rem; padding: 2rem 0.5rem; font-style: italic;">
             Sem treinos neste dia
         </div>
-        {% endfor %}
+        {% endif %}
     </div>
     {% endfor %}
 </div>
@@ -359,14 +403,21 @@
     </div>
 </div>
 
-<!-- MODAL NOVO HORÁRIO -->
+<!-- MODAL NOVO HORÁRIO / AULA EXTRAORDINÁRIA -->
 <div class="modal-backdrop" id="modal-new-schedule">
     <div class="modal-content">
         <div class="modal-header">
-            <h3 style="color: white;"><i class="fa-solid fa-clock"></i> Criar Horário na Grade</h3>
+            <h3 style="color: white;" id="new-schedule-modal-title"><i class="fa-solid fa-clock"></i> Criar Horário na Grade</h3>
             <button class="modal-close">&times;</button>
         </div>
         <form action="/api/schedules/create" method="POST">
+            <div class="form-group">
+                <label class="form-label">Modalidade na Grade</label>
+                <select name="is_extraordinary" id="new-schedule-type" class="form-select" onchange="toggleScheduleMode('new')">
+                    <option value="false">Horário Recorrente Semanal</option>
+                    <option value="true">Aula Isolada / Extraordinária (Data Específica)</option>
+                </select>
+            </div>
             <div class="form-group">
                 <label class="form-label">Dojo</label>
                 <select name="dojo_id" id="new-schedule-dojo-select" class="form-select" required onchange="updateDefaultInstructor(this)">
@@ -376,9 +427,9 @@
                 </select>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-                <div class="form-group">
+                <div class="form-group" id="new-schedule-weekday-group">
                     <label class="form-label">Dia da Semana</label>
-                    <select name="weekday" class="form-select">
+                    <select name="weekday" id="new-schedule-weekday" class="form-select">
                         <option value="Segunda">Segunda-feira</option>
                         <option value="Terça">Terça-feira</option>
                         <option value="Quarta">Quarta-feira</option>
@@ -388,9 +439,13 @@
                         <option value="Domingo">Domingo</option>
                     </select>
                 </div>
+                <div class="form-group" id="new-schedule-date-group" style="display: none;">
+                    <label class="form-label">Data Específica</label>
+                    <input type="date" name="specific_date" id="new-schedule-specific-date" class="form-input" value="{{ today_iso }}">
+                </div>
                 <div class="form-group">
-                    <label class="form-label">Título do Treino</label>
-                    <input type="text" name="title" class="form-input" required placeholder="Ex: Aikido Geral">
+                    <label class="form-label">Título / Tema do Treino</label>
+                    <input type="text" name="title" id="new-schedule-title" class="form-input" required placeholder="Ex: Aikido Geral">
                 </div>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
@@ -404,26 +459,37 @@
                 </div>
             </div>
             <div class="form-group">
-                <label class="form-label">Sensei Instrutor</label>
+                <label class="form-label">Sensei / Instrutor Responsável</label>
                 <select name="instructor_sensei_id" id="new-schedule-instructor-select" class="form-select">
                     {% for sensei in senseis %}
                         <option value="{{ sensei.id }}">{{ sensei.name }}</option>
                     {% endfor %}
                 </select>
             </div>
-            <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 1rem;">Adicionar à Grade Semanal</button>
+            <div class="form-group">
+                <label class="form-label">Observação / Descrição (Opcional)</label>
+                <input type="text" name="description" id="new-schedule-description" class="form-input" placeholder="Ex: Treino preparatório de armas / aulão aberto">
+            </div>
+            <button type="submit" id="new-schedule-submit-btn" class="btn btn-primary" style="width: 100%; margin-top: 1rem;">Adicionar à Grade Semanal</button>
         </form>
     </div>
 </div>
 
-<!-- MODAL EDITAR HORÁRIO -->
+<!-- MODAL EDITAR HORÁRIO / AULA EXTRAORDINÁRIA -->
 <div class="modal-backdrop" id="modal-edit-schedule">
     <div class="modal-content">
         <div class="modal-header">
-            <h3 style="color: white;"><i class="fa-solid fa-pen-to-square"></i> Editar Horário na Grade</h3>
+            <h3 style="color: white;" id="edit-schedule-modal-title"><i class="fa-solid fa-pen-to-square"></i> Editar Horário na Grade</h3>
             <button class="modal-close">&times;</button>
         </div>
         <form id="edit-schedule-form" action="" method="POST">
+            <div class="form-group">
+                <label class="form-label">Modalidade na Grade</label>
+                <select name="is_extraordinary" id="edit-schedule-type" class="form-select" onchange="toggleScheduleMode('edit')">
+                    <option value="false">Horário Recorrente Semanal</option>
+                    <option value="true">Aula Isolada / Extraordinária (Data Específica)</option>
+                </select>
+            </div>
             <div class="form-group">
                 <label class="form-label">Dojo</label>
                 <select name="dojo_id" id="edit-schedule-dojo-id" class="form-select" required onchange="updateEditDefaultInstructor(this)">
@@ -433,7 +499,7 @@
                 </select>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-                <div class="form-group">
+                <div class="form-group" id="edit-schedule-weekday-group">
                     <label class="form-label">Dia da Semana</label>
                     <select name="weekday" id="edit-schedule-weekday" class="form-select">
                         <option value="Segunda">Segunda-feira</option>
@@ -445,8 +511,12 @@
                         <option value="Domingo">Domingo</option>
                     </select>
                 </div>
+                <div class="form-group" id="edit-schedule-date-group" style="display: none;">
+                    <label class="form-label">Data Específica</label>
+                    <input type="date" name="specific_date" id="edit-schedule-specific-date" class="form-input">
+                </div>
                 <div class="form-group">
-                    <label class="form-label">Título do Treino</label>
+                    <label class="form-label">Título / Tema do Treino</label>
                     <input type="text" name="title" id="edit-schedule-title" class="form-input" required>
                 </div>
             </div>
@@ -461,12 +531,16 @@
                 </div>
             </div>
             <div class="form-group">
-                <label class="form-label">Sensei Instrutor</label>
+                <label class="form-label">Sensei / Instrutor Responsável</label>
                 <select name="instructor_sensei_id" id="edit-schedule-instructor-id" class="form-select">
                     {% for sensei in senseis %}
                         <option value="{{ sensei.id }}">{{ sensei.name }}</option>
                     {% endfor %}
                 </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Observação / Descrição (Opcional)</label>
+                <input type="text" name="description" id="edit-schedule-description" class="form-input" placeholder="Ex: Treino preparatório de armas / aulão aberto">
             </div>
             <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 1rem;">Salvar Alterações no Horário</button>
         </form>
@@ -598,7 +672,51 @@ function updateEditDefaultInstructor(dojoSelect) {
     }
 }
 
-function openEditScheduleModal(scheduleId, dojoId, weekday, title, startTime, endTime, instructorId) {
+function toggleScheduleMode(prefix) {
+    const typeSelect = document.getElementById(`${prefix}-schedule-type`);
+    const weekdayGroup = document.getElementById(`${prefix}-schedule-weekday-group`);
+    const dateGroup = document.getElementById(`${prefix}-schedule-date-group`);
+    const dateInput = document.getElementById(`${prefix}-schedule-specific-date`);
+    const weekdaySelect = document.getElementById(`${prefix}-schedule-weekday`);
+    const isExtraordinary = typeSelect && typeSelect.value === 'true';
+
+    if (weekdayGroup) weekdayGroup.style.display = isExtraordinary ? 'none' : 'block';
+    if (dateGroup) dateGroup.style.display = isExtraordinary ? 'block' : 'none';
+    if (dateInput) dateInput.required = isExtraordinary;
+    if (weekdaySelect) weekdaySelect.required = !isExtraordinary;
+
+    if (prefix === 'new') {
+        const titleEl = document.getElementById('new-schedule-modal-title');
+        const submitBtn = document.getElementById('new-schedule-submit-btn');
+        if (titleEl) {
+            titleEl.innerHTML = isExtraordinary
+                ? '<i class="fa-solid fa-bolt"></i> Nova Aula Extraordinária'
+                : '<i class="fa-solid fa-clock"></i> Criar Horário na Grade';
+        }
+        if (submitBtn) {
+            submitBtn.textContent = isExtraordinary ? 'Cadastrar Aula Extraordinária' : 'Adicionar à Grade Semanal';
+        }
+    }
+}
+
+function openNewScheduleModal(isExtraordinary = false) {
+    const modal = document.getElementById('modal-new-schedule');
+    const typeSelect = document.getElementById('new-schedule-type');
+    const dateInput = document.getElementById('new-schedule-specific-date');
+    const descInput = document.getElementById('new-schedule-description');
+    if (!modal) return;
+    if (typeSelect) {
+        typeSelect.value = isExtraordinary ? 'true' : 'false';
+    }
+    if (dateInput && !dateInput.value) {
+        dateInput.value = "{{ today_iso }}";
+    }
+    if (descInput) descInput.value = '';
+    toggleScheduleMode('new');
+    modal.classList.add('active');
+}
+
+function openEditScheduleModal(scheduleId, dojoId, weekday, title, startTime, endTime, instructorId, isExtraordinary = false, specificDate = '', description = '') {
     if (!SCHEDULE_IS_ADMIN && !ALLOWED_DOJO_IDS.has(String(dojoId))) {
         return;
     }
@@ -606,6 +724,18 @@ function openEditScheduleModal(scheduleId, dojoId, weekday, title, startTime, en
     const deleteForm = document.getElementById('delete-schedule-form');
     if (deleteForm) {
         deleteForm.action = '/api/schedules/' + scheduleId + '/delete';
+    }
+    const editType = document.getElementById('edit-schedule-type');
+    if (editType) {
+        editType.value = isExtraordinary ? 'true' : 'false';
+    }
+    const editDate = document.getElementById('edit-schedule-specific-date');
+    if (editDate) {
+        editDate.value = specificDate || "{{ today_iso }}";
+    }
+    const editDesc = document.getElementById('edit-schedule-description');
+    if (editDesc) {
+        editDesc.value = description || '';
     }
     document.getElementById('edit-schedule-dojo-id').value = dojoId;
     document.getElementById('edit-schedule-weekday').value = weekday;
@@ -615,6 +745,7 @@ function openEditScheduleModal(scheduleId, dojoId, weekday, title, startTime, en
     if (instructorId) {
         document.getElementById('edit-schedule-instructor-id').value = instructorId;
     }
+    toggleScheduleMode('edit');
     document.getElementById('modal-edit-schedule').classList.add('active');
 }
 

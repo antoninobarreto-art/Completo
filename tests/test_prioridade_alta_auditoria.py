@@ -266,7 +266,7 @@ def test_chart_data_rbac_validation_and_chartjs_colors():
         dashboard_html = (ROOT_DIR / "app" / "templates" / "page1_dashboard.html").read_text(encoding="utf-8")
         assert "'var(--text-main)'" not in dashboard_html
         assert "'var(--text-muted)'" not in dashboard_html
-        assert "getComputedStyle(document.documentElement)" in dashboard_html
+        assert "getComputedStyle(document.body)" in dashboard_html
     finally:
         app.dependency_overrides.clear()
         tmp_engine.dispose()

@@ -148,7 +148,7 @@
              data-name="{{ dojo.name.lower() }}" 
              data-address="{{ dojo.address.lower() }}" 
              data-city="{{ dojo.city }}"
-             data-dojo-payload="{{ dojo_payload | tojson }}"
+             data-dojo-payload="{{ dojo_payload | tojson | forceescape }}"
              onclick="openDojoDetailsModal(JSON.parse(this.dataset.dojoPayload))">
             <img src="{{ dojo.photo_url or 'https://images.unsplash.com/photo-1518611012118-696072aa579a?w=600' }}" style="width: 100%; height: 160px; object-fit: cover; border-radius: var(--radius-sm); margin-bottom: 1rem;" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1518611012118-696072aa579a?w=600';">
             <h3 style="font-size: 1.2rem; color: white;">{{ dojo.name }}</h3>
@@ -339,7 +339,7 @@
                 'photo_url': sensei.photo_url or ''
             } %}
             <div style="margin-top: 0.5rem; display: flex; gap: 0.4rem;">
-                <button type="button" class="btn btn-secondary btn-sm" style="flex: 1;" data-user-payload="{{ sensei_payload | tojson }}" onclick="openEditStudentModal(JSON.parse(this.dataset.userPayload))">
+                <button type="button" class="btn btn-secondary btn-sm" style="flex: 1;" data-user-payload="{{ sensei_payload | tojson | forceescape }}" onclick="openEditStudentModal(JSON.parse(this.dataset.userPayload))">
                     <i class="fa-solid fa-pen-to-square"></i> Editar
                 </button>
                 {% if current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and sensei.role == 'INSTRUCTOR') %}
@@ -499,7 +499,7 @@
                         'lgpd_consent': true if student.lgpd_consent else false,
                         'photo_url': student.photo_url or ''
                     } %}
-                    <button type="button" class="btn btn-secondary btn-sm" data-user-payload="{{ student_payload | tojson }}" onclick="openEditStudentModal(JSON.parse(this.dataset.userPayload))">
+                    <button type="button" class="btn btn-secondary btn-sm" data-user-payload="{{ student_payload | tojson | forceescape }}" onclick="openEditStudentModal(JSON.parse(this.dataset.userPayload))">
                         <i class="fa-solid fa-pen-to-square"></i> Editar
                     </button>
                     <button class="btn {% if student.is_active %}btn-rose{% else %}btn-emerald{% endif %} btn-sm" onclick="toggleUserStatus({{ student.id }}, {{ 'true' if student.is_active else 'false' }})">

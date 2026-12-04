@@ -75,6 +75,9 @@ function initThemeToggle() {
         icons.forEach(icon => {
             icon.className = isLight ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
         });
+        if (typeof window.updateChartThemeColors === 'function') {
+            window.updateChartThemeColors();
+        }
     };
 
     applyTheme(savedTheme === 'light');

@@ -856,9 +856,7 @@ function loadChartData() {
                 myChart.destroy();
             }
 
-            const rootStyles = getComputedStyle(document.documentElement);
-            const chartTextMain = (rootStyles.getPropertyValue('--text-main') || '').trim() || '#e2e8f0';
-            const chartTextMuted = (rootStyles.getPropertyValue('--text-muted') || '').trim() || '#94a3b8';
+            const { textMain: chartTextMain, textMuted: chartTextMuted, gridColor: chartGridColor } = getChartThemeColors();
 
             myChart = new Chart(ctx, {
                 type: 'line',
@@ -891,7 +889,7 @@ function loadChartData() {
                             position: 'left',
                             beginAtZero: true,
                             grid: {
-                                color: 'rgba(255, 255, 255, 0.05)'
+                                color: chartGridColor
                             },
                             ticks: {
                                 color: chartTextMuted
@@ -922,6 +920,35 @@ function loadChartData() {
             });
         });
 }
+
+function getChartThemeColors() {
+    const isLight = document.body.classList.contains('light-theme');
+    const bodyStyles = getComputedStyle(document.body);
+    const textMain = (bodyStyles.getPropertyValue('--text-main') || '').trim() || (isLight ? '#0f172a' : '#f8fafc');
+    const textMuted = (bodyStyles.getPropertyValue('--text-muted') || '').trim() || (isLight ? '#475569' : '#94a3b8');
+    const gridColor = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.05)';
+    return { textMain, textMuted, gridColor };
+}
+
+window.updateChartThemeColors = function() {
+    if (!myChart) return;
+    const { textMain, textMuted, gridColor } = getChartThemeColors();
+    if (myChart.options && myChart.options.plugins && myChart.options.plugins.legend && myChart.options.plugins.legend.labels) {
+        myChart.options.plugins.legend.labels.color = textMain;
+    }
+    if (myChart.options && myChart.options.scales) {
+        if (myChart.options.scales.y && myChart.options.scales.y.ticks) {
+            myChart.options.scales.y.ticks.color = textMuted;
+        }
+        if (myChart.options.scales.y && myChart.options.scales.y.grid) {
+            myChart.options.scales.y.grid.color = gridColor;
+        }
+        if (myChart.options.scales.x && myChart.options.scales.x.ticks) {
+            myChart.options.scales.x.ticks.color = textMuted;
+        }
+    }
+    myChart.update();
+};
 
 document.addEventListener('DOMContentLoaded', function() {
     if (!document.getElementById('activeStudentsChart')) return;

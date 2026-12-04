@@ -47,6 +47,12 @@ def extract_event_date_and_time(date_time_str: str | None) -> tuple[str | None, 
     return None, None
 
 
+def _normalize_iso_date(raw: str | None) -> str | None:
+    """Normaliza datas em YYYY-MM-DD ou DD/MM/YYYY para YYYY-MM-DD."""
+    date_iso, _ = extract_event_date_and_time(raw)
+    return date_iso
+
+
 def get_users_training_summaries(
     db: Session,
     users: list[User] | None = None,
@@ -76,11 +82,16 @@ def get_users_training_summaries(
     if not target_ids:
         return {}
 
+    last_exam_iso_by_uid: dict[int, str | None] = {
+        uid: _normalize_iso_date(u_obj.last_exam_date)
+        for uid, u_obj in users_by_id.items()
+    }
+
     regular_sessions_by_uid: dict[int, set[int]] = {uid: set() for uid in target_ids}
     extraordinary_sessions_by_uid: dict[int, set[int]] = {uid: set() for uid in target_ids}
 
     att_rows = (
-        db.query(Attendance.user_id, ClassSession.id, ClassSchedule.is_extraordinary)
+        db.query(Attendance.user_id, ClassSession.id, ClassSchedule.is_extraordinary, ClassSession.date)
         .join(ClassSession, Attendance.session_id == ClassSession.id)
         .outerjoin(ClassSchedule, ClassSession.schedule_id == ClassSchedule.id)
         .filter(
@@ -91,8 +102,13 @@ def get_users_training_summaries(
         .all()
     )
 
-    for uid, sess_id, is_extraordinary in att_rows:
+    for uid, sess_id, is_extraordinary, sess_date in att_rows:
         uid_int = int(uid)
+        last_exam_iso = last_exam_iso_by_uid.get(uid_int)
+        if last_exam_iso:
+            sess_iso = _normalize_iso_date(sess_date)
+            if sess_iso is None or sess_iso <= last_exam_iso:
+                continue
         sess_int = int(sess_id)
         if bool(is_extraordinary):
             extraordinary_sessions_by_uid[uid_int].add(sess_int)
@@ -101,7 +117,7 @@ def get_users_training_summaries(
 
     events_by_uid: dict[int, set[int]] = {uid: set() for uid in target_ids}
     ev_rows = (
-        db.query(EventPresence.user_id, EventPresence.event_id)
+        db.query(EventPresence.user_id, EventPresence.event_id, Event.date_time)
         .join(Event, EventPresence.event_id == Event.id)
         .filter(
             EventPresence.user_id.in_(target_ids),
@@ -111,8 +127,14 @@ def get_users_training_summaries(
         .distinct()
         .all()
     )
-    for uid, ev_id in ev_rows:
-        events_by_uid[int(uid)].add(int(ev_id))
+    for uid, ev_id, ev_dt in ev_rows:
+        uid_int = int(uid)
+        last_exam_iso = last_exam_iso_by_uid.get(uid_int)
+        if last_exam_iso:
+            ev_iso, _ = extract_event_date_and_time(ev_dt)
+            if ev_iso is None or ev_iso <= last_exam_iso:
+                continue
+        events_by_uid[uid_int].add(int(ev_id))
 
     summaries: dict[int, dict] = {}
     for uid in target_ids:

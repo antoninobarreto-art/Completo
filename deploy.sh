@@ -4,6 +4,8 @@ set -euo pipefail
 # ==============================================================================
 # RioAiki DOJOCHO - Script de Comissionamento e Deploy Idempotente (Linux/GCP)
 # Uso: ./deploy.sh
+# Nota: Para produção com reinício automático após reboot da VM, prefira o
+#       supervisor systemd definido em scripts/dojocho.service.
 # ==============================================================================
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,18 +15,29 @@ TMUX_SESSION="${TMUX_SESSION:-dojocho}"
 APP_HOST="${APP_HOST:-127.0.0.1}"
 APP_PORT="${APP_PORT:-8000}"
 
+VENV_ACTIVATE=""
+PYTHON_BIN="python3"
+if [ -n "${VIRTUAL_ENV:-}" ] && [ -f "${VIRTUAL_ENV}/bin/activate" ]; then
+    VENV_ACTIVATE="${VIRTUAL_ENV}/bin/activate"
+    PYTHON_BIN="${VIRTUAL_ENV}/bin/python"
+elif [ -f ".venv/bin/activate" ]; then
+    VENV_ACTIVATE=".venv/bin/activate"
+    PYTHON_BIN=".venv/bin/python"
+elif [ -f "venv/bin/activate" ]; then
+    VENV_ACTIVATE="venv/bin/activate"
+    PYTHON_BIN="venv/bin/python"
+fi
+
 echo "============================================================"
 echo " RioAiki DOJOCHO - Iniciando Deploy Seguro"
 echo " Diretório: $APP_DIR"
 echo "============================================================"
 
-# 1. Backup automático da base de dados rioaiki.db
-echo "[1/5] Realizando backup da base de dados..."
+# 1. Backup online automático da base de dados rioaiki.db (seguro em modo WAL)
+echo "[1/5] Realizando backup online da base de dados..."
 mkdir -p backups
 if [ -f "rioaiki.db" ]; then
-    BACKUP_FILE="backups/rioaiki_$(date +%Y%m%d_%H%M%S).db"
-    cp rioaiki.db "$BACKUP_FILE"
-    echo "      Backup criado em: $BACKUP_FILE"
+    "$PYTHON_BIN" scripts/backup_db.py
 else
     echo "      Aviso: rioaiki.db não encontrado no diretório atual (pulando backup)."
 fi
@@ -35,13 +48,12 @@ git pull origin main --tags
 
 # 3. Ativação do ambiente virtual (se existir) e atualização de dependências
 echo "[3/5] Verificando ambiente virtual e dependências..."
-VENV_ACTIVATE=""
-if [ -n "${VIRTUAL_ENV:-}" ] && [ -f "${VIRTUAL_ENV}/bin/activate" ]; then
-    VENV_ACTIVATE="${VIRTUAL_ENV}/bin/activate"
-elif [ -f ".venv/bin/activate" ]; then
+if [ -f ".venv/bin/activate" ]; then
     VENV_ACTIVATE=".venv/bin/activate"
+    PYTHON_BIN=".venv/bin/python"
 elif [ -f "venv/bin/activate" ]; then
     VENV_ACTIVATE="venv/bin/activate"
+    PYTHON_BIN="venv/bin/python"
 fi
 
 if [ -n "$VENV_ACTIVATE" ]; then
@@ -57,8 +69,8 @@ else
 fi
 
 # 4. Execução obrigatória da suíte de testes (aborta se falhar)
-echo "[4/5] Executando suíte de testes (python3 -m pytest)..."
-python3 -m pytest
+echo "[4/5] Executando suíte de testes ($PYTHON_BIN -m pytest)..."
+"$PYTHON_BIN" -m pytest
 echo "      Todos os testes passaram!"
 
 # 5. Reinício limpo do servidor Uvicorn na sessão tmux e verificação HTTP
@@ -74,10 +86,11 @@ fi
 pkill -f "uvicorn app.main:app" 2>/dev/null || true
 sleep 1
 
+TARGET_ENV="${ENVIRONMENT:-production}"
 if [ -n "$VENV_ACTIVATE" ]; then
-    START_CMD="cd '$APP_DIR' && source '$VENV_ACTIVATE' && exec python3 -m uvicorn app.main:app --host $APP_HOST --port $APP_PORT --workers 1 --proxy-headers"
+    START_CMD="cd '$APP_DIR' && source '$VENV_ACTIVATE' && export ENVIRONMENT='$TARGET_ENV' && exec python3 -m uvicorn app.main:app --host $APP_HOST --port $APP_PORT --workers 1 --proxy-headers"
 else
-    START_CMD="cd '$APP_DIR' && exec python3 -m uvicorn app.main:app --host $APP_HOST --port $APP_PORT --workers 1 --proxy-headers"
+    START_CMD="cd '$APP_DIR' && export ENVIRONMENT='$TARGET_ENV' && exec python3 -m uvicorn app.main:app --host $APP_HOST --port $APP_PORT --workers 1 --proxy-headers"
 fi
 
 tmux new-session -d -s "$TMUX_SESSION" "bash -lc \"$START_CMD\""
@@ -85,7 +98,7 @@ tmux new-session -d -s "$TMUX_SESSION" "bash -lc \"$START_CMD\""
 echo "      Aguardando inicialização do Uvicorn em http://${APP_HOST}:${APP_PORT}..."
 READY=0
 for i in $(seq 1 15); do
-    if curl -s -o /dev/null "http://${APP_HOST}:${APP_PORT}/api/version"; then
+    if curl -fsS -o /dev/null "http://${APP_HOST}:${APP_PORT}/api/version"; then
         READY=1
         break
     fi
@@ -93,13 +106,13 @@ for i in $(seq 1 15); do
 done
 
 if [ "$READY" -ne 1 ]; then
-    echo "ERRO: O servidor não respondeu em http://${APP_HOST}:${APP_PORT} após 15s."
+    echo "ERRO: O servidor não respondeu com sucesso em http://${APP_HOST}:${APP_PORT}/api/version após 15s."
     echo "Verifique os logs com: tmux attach -t ${TMUX_SESSION}"
     exit 1
 fi
 
 echo "      Verificação HTTP:"
-curl -I "http://${APP_HOST}:${APP_PORT}"
+curl -fsSI "http://${APP_HOST}:${APP_PORT}/api/version"
 echo "============================================================"
 echo " Deploy concluído com sucesso! Sessão tmux: ${TMUX_SESSION}"
 echo "============================================================"

@@ -54,9 +54,15 @@ def _extract_birth_day_month(birth_date: str | None) -> tuple[int, int] | None:
                 return day, month
     return None
 
+_CHART_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
 @router.get("/api/dashboard/chart-data")
 def get_chart_data(request: Request, start_date: str = None, end_date: str = None, dojo_id: int = None, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
+    if current_user and current_user.get("role") == "STUDENT":
+        raise HTTPException(status_code=403, detail="Acesso negado aos indicadores gerenciais.")
+
     inst_dojo_ids: list[int] | None = None
     if current_user and current_user.get("role") == "INSTRUCTOR":
         inst_dojo_ids = get_instructor_dojo_ids(db, int(current_user.get("sub")))
@@ -71,6 +77,21 @@ def get_chart_data(request: Request, start_date: str = None, end_date: str = Non
         for _ in range(5):
             start_date_obj = (start_date_obj - datetime.timedelta(days=1)).replace(day=1)
         start_date = start_date_obj.strftime("%Y-%m")
+
+    if not _CHART_MONTH_RE.match(start_date.strip()) or not _CHART_MONTH_RE.match(end_date.strip()):
+        raise HTTPException(status_code=400, detail="Formato de data inválido. Use YYYY-MM.")
+
+    start_date = start_date.strip()
+    end_date = end_date.strip()
+    current_date = datetime.datetime.strptime(f"{start_date}-01", "%Y-%m-%d").date()
+    end_date_obj = datetime.datetime.strptime(f"{end_date}-01", "%Y-%m-%d").date()
+
+    if current_date > end_date_obj:
+        raise HTTPException(status_code=400, detail="A data inicial não pode ser posterior à data final.")
+
+    total_months = (end_date_obj.year - current_date.year) * 12 + (end_date_obj.month - current_date.month) + 1
+    if total_months > 60:
+        raise HTTPException(status_code=400, detail="O intervalo máximo permitido para o gráfico é de 60 meses.")
         
     # We will fetch all attendances joined with realized sessions in the date range
     query = db.query(ClassSession.date, Attendance.user_id)\
@@ -144,10 +165,6 @@ def get_chart_data(request: Request, start_date: str = None, end_date: str = Non
     labels = []
     attendances_values = []
     active_users_values = []
-    
-    # Simple iteration by month
-    current_date = datetime.datetime.strptime(f"{start_date}-01", "%Y-%m-%d").date()
-    end_date_obj = datetime.datetime.strptime(f"{end_date}-01", "%Y-%m-%d").date()
     
     while current_date <= end_date_obj:
         month_str = current_date.strftime("%Y-%m")

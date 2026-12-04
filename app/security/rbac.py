@@ -29,20 +29,26 @@ def _extract_role_and_id(user: dict | User | None) -> tuple[str | None, int | No
 
 
 def get_instructor_dojo_ids(db: Session, user_id: int) -> list[int]:
-    """Retorna os IDs dos dojos vinculados ao instrutor na tabela `dojo_instructors`."""
+    """Retorna os IDs dos dojos vinculados ao instrutor (`dojo_instructors` e `users.dojo_id`)."""
     if user_id is None:
         return []
+    uid = int(user_id)
     rows = (
         db.query(DojoInstructor.dojo_id)
-        .filter(DojoInstructor.user_id == int(user_id))
-        .order_by(DojoInstructor.dojo_id.asc())
+        .filter(DojoInstructor.user_id == uid)
         .all()
     )
-    return [int(dojo_id) for (dojo_id,) in rows]
+    dojo_ids = {int(dojo_id) for (dojo_id,) in rows}
+
+    db_user = db.query(User).filter(User.id == uid).first()
+    if db_user and db_user.role == "INSTRUCTOR" and db_user.dojo_id is not None:
+        dojo_ids.add(int(db_user.dojo_id))
+
+    return sorted(dojo_ids)
 
 
 def get_sensei_allowed_dojo_ids(user: dict | User | None, db: Session) -> set[int]:
-    """Retorna todos os IDs de dojos sob responsabilidade ou vínculo direto do Sensei."""
+    """Retorna todos os IDs de dojos sob responsabilidade ou vínculo do Sensei."""
     role, user_id = _extract_role_and_id(user)
     if user_id is None:
         return set()
@@ -56,6 +62,10 @@ def get_sensei_allowed_dojo_ids(user: dict | User | None, db: Session) -> set[in
     db_user = db.query(User).filter(User.id == user_id).first()
     if db_user and db_user.dojo_id is not None:
         allowed.add(int(db_user.dojo_id))
+
+    linked_dojos = db.query(DojoInstructor.dojo_id).filter(DojoInstructor.user_id == user_id).all()
+    for (d_id,) in linked_dojos:
+        allowed.add(int(d_id))
 
     if role == "SENSEI" or (db_user and db_user.role == "SENSEI"):
         managed_dojos = db.query(Dojo.id).filter(Dojo.responsible_sensei_id == user_id).all()

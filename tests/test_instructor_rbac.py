@@ -6,6 +6,7 @@ Todos os testes usam banco SQLite temporário e isolado (`tmp_path`) com `PRAGMA
 O arquivo `rioaiki.db` de produção nunca é tocado (validado por guard de módulo).
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -692,6 +693,106 @@ class TestGestaoVinculosEUI:
         r_sched = c.get("/schedule")
         assert r_sched.status_code == 200
         html_sched = r_sched.text
+        # Visualização global: todas as aulas de todos os dojos ficam visíveis na grade
         assert "Aikido Alfa" in html_sched
         assert "Aikido Gama" in html_sched
-        assert "Aikido Beta" not in html_sched
+        assert "Aikido Beta" in html_sched
+
+        # Apenas cards dos dojos vinculados (201/101 e 203/103) possuem chamada e edição; card 202 (102) é somente leitura
+        assert "openSessionModal(201," in html_sched
+        assert "openEditScheduleModal(201," in html_sched
+        assert "openSessionModal(203," in html_sched
+        assert "openEditScheduleModal(203," in html_sched
+        assert "openSessionModal(202," not in html_sched
+        assert "openEditScheduleModal(202," not in html_sched
+
+        # Seletor de dojo do modal "+ Novo Horário" exibe apenas dojos vinculados (101 e 103, sem 102)
+        select_match = re.search(r'<select[^>]*id="new-schedule-dojo-select"[^>]*>(.*?)</select>', html_sched, re.S)
+        assert select_match is not None
+        select_html = select_match.group(1)
+        assert 'value="101"' in select_html
+        assert 'value="103"' in select_html
+        assert 'value="102"' not in select_html
+
+    def test_grade_e_diario_visualizacao_global_e_escrita_restrita_sensei_e_instrutor(self, env):
+        # 1. SENSEI Beta (vinculado apenas ao Dojo Beta 102) vê todas as aulas de todos os dojos
+        sensei_b = env.sensei_beta()
+        r_sb = sensei_b.get("/schedule")
+        assert r_sb.status_code == 200
+        html_sb = r_sb.text
+        assert "Aikido Alfa" in html_sb
+        assert "Aikido Beta" in html_sb
+        assert "Aikido Gama" in html_sb
+
+        # Para SENSEI Beta, apenas card 202 (Dojo 102) tem edição/chamada; 201 (101) e 203 (103) são somente leitura
+        assert "openSessionModal(202," in html_sb
+        assert "openEditScheduleModal(202," in html_sb
+        assert "openSessionModal(201," not in html_sb
+        assert "openEditScheduleModal(201," not in html_sb
+        assert "openSessionModal(203," not in html_sb
+        assert "openEditScheduleModal(203," not in html_sb
+
+        select_sb = re.search(r'<select[^>]*id="new-schedule-dojo-select"[^>]*>(.*?)</select>', html_sb, re.S)
+        assert select_sb is not None
+        assert 'value="102"' in select_sb.group(1)
+        assert 'value="101"' not in select_sb.group(1)
+        assert 'value="103"' not in select_sb.group(1)
+
+        # SENSEI Beta consegue lançar chamada e editar horário no Dojo Beta (102) -> 200 (após redirect)
+        r_sb_ok = sensei_b.post(
+            "/api/sessions/create-with-attendance",
+            data={"schedule_id": "202", "date": "2026-12-09", "notes": "Treino Beta", "status": "REALIZADO", "student_ids": ["11"]},
+            follow_redirects=True,
+        )
+        assert r_sb_ok.status_code == 200
+
+        # SENSEI Beta recebe 403 Forbidden ao tentar criar, editar, excluir ou lançar chamada em dojo não vinculado (101)
+        assert sensei_b.post(
+            "/api/schedules/create",
+            data={"dojo_id": "101", "instructor_sensei_id": "3", "weekday": "Terça", "start_time": "19:00", "end_time": "20:00", "title": "Invasão"},
+            follow_redirects=False,
+        ).status_code == 403
+        assert sensei_b.post(
+            "/api/schedules/201/update",
+            data={"dojo_id": "101", "instructor_sensei_id": "3", "weekday": "Segunda", "start_time": "19:30", "end_time": "21:00", "title": "Hack"},
+            follow_redirects=False,
+        ).status_code == 403
+        assert sensei_b.post("/api/schedules/201/delete", follow_redirects=False).status_code == 403
+        assert sensei_b.post(
+            "/api/sessions/create-with-attendance",
+            data={"schedule_id": "201", "date": "2026-12-07", "status": "REALIZADO", "student_ids": ["10"]},
+            follow_redirects=False,
+        ).status_code == 403
+
+        # 2. INSTRUCTOR (vinculado a 101 e 103) recebe 200 (após redirect) no dojo vinculado e 403 no 102
+        inst = env.instructor_multi()
+        r_inst_sched = inst.get("/schedule")
+        assert r_inst_sched.status_code == 200
+        assert "const SCHEDULE_IS_ADMIN = false;" in r_inst_sched.text
+        assert "const ALLOWED_DOJO_IDS = new Set(" in r_inst_sched.text
+        assert "if (!SCHEDULE_IS_ADMIN && !ALLOWED_DOJO_IDS.has(String(dojoId)))" in r_inst_sched.text
+
+        assert inst.post(
+            "/api/sessions/create-with-attendance",
+            data={"schedule_id": "201", "date": "2026-12-08", "notes": "Treino Alfa", "status": "REALIZADO", "student_ids": ["10"]},
+            follow_redirects=True,
+        ).status_code == 200
+        for forbidden_status in ("REALIZADO", "CANCELADO", "PENDENTE"):
+            assert inst.post(
+                "/api/sessions/create-with-attendance",
+                data={"schedule_id": "202", "date": "2026-12-09", "status": forbidden_status, "student_ids": ["11"]},
+                follow_redirects=False,
+            ).status_code == 403
+
+        # 3. ADMIN vê e pode editar/lançar chamada em todos os dojos
+        admin = env.admin()
+        r_adm = admin.get("/schedule")
+        assert r_adm.status_code == 200
+        assert "openSessionModal(201," in r_adm.text
+        assert "openSessionModal(202," in r_adm.text
+        assert "openSessionModal(203," in r_adm.text
+        assert admin.post(
+            "/api/sessions/create-with-attendance",
+            data={"schedule_id": "202", "date": "2026-12-10", "status": "REALIZADO", "student_ids": ["11"]},
+            follow_redirects=True,
+        ).status_code == 200

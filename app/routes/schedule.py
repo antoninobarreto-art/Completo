@@ -11,7 +11,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.database import get_db
 from app.models import Dojo, User, ClassSchedule, ClassSession, ClassSessionExternalGuest, Attendance, GuestApproval, Classified
-from app.security.rbac import can_manage_dojo, get_instructor_dojo_ids, get_sensei_allowed_dojo_ids
+from app.security.rbac import (
+    can_manage_dojo,
+    get_sensei_allowed_dojo_ids,
+    get_user_allowed_dojo_ids,
+)
 from app.utils import format_date_br, validate_image_upload, validate_doc_upload, get_required_attendances
 from app.version import VERSION
 
@@ -62,11 +66,10 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
     if current_user and current_user.get("role") == "STUDENT":
         return RedirectResponse(url="/", status_code=303)
 
-    current_role = current_user.get("role") if current_user else None
-    all_dojos = db.query(Dojo).all()
-    all_schedules = db.query(ClassSchedule).all()
+    dojos = db.query(Dojo).all()
+    schedules = db.query(ClassSchedule).all()
     senseis = db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN", "INSTRUCTOR"]), User.is_sensei == True)).all()
-    all_students = db.query(User).filter(User.role == "STUDENT", User.is_active == True).all()
+    students = db.query(User).filter(User.role == "STUDENT", User.is_active == True).all()
 
     today_sp = _today_sao_paulo()
     monday, sunday = _resolve_week_bounds(week_start)
@@ -78,54 +81,25 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
     current_week_start_iso = (today_sp - datetime.timedelta(days=today_sp.weekday())).isoformat()
     week_range_label = f"{monday.strftime('%d/%m/%Y')} até {sunday.strftime('%d/%m/%Y')}"
 
-    if current_role == "INSTRUCTOR":
-        allowed_dojo_ids = set(get_instructor_dojo_ids(db, int(current_user.get("sub"))))
-        dojos = [d for d in all_dojos if d.id in allowed_dojo_ids]
-        manageable_dojos = dojos
-        schedules = [s for s in all_schedules if s.dojo_id in allowed_dojo_ids]
-        approved_guest_student_ids = {
-            row[0]
-            for row in db.query(GuestApproval.student_id)
-            .filter(GuestApproval.status == "APPROVED", GuestApproval.target_dojo_id.in_(allowed_dojo_ids))
-            .all()
-        } if allowed_dojo_ids else set()
-        students = [
-            st for st in all_students
-            if (st.dojo_id in allowed_dojo_ids) or (st.id in approved_guest_student_ids)
-        ]
-        week_sessions = (
-            db.query(ClassSession)
-            .options(joinedload(ClassSession.attendances), joinedload(ClassSession.external_guests))
-            .filter(
-                ClassSession.date >= week_start_iso,
-                ClassSession.date <= week_end_iso,
-                ClassSession.dojo_id.in_(allowed_dojo_ids),
-            )
-            .order_by(ClassSession.id.desc())
-            .all()
-            if allowed_dojo_ids
-            else []
-        )
+    # Visualização global: ADMIN, SENSEI e INSTRUCTOR veem todas as aulas e diários de todos os dojos
+    week_sessions = (
+        db.query(ClassSession)
+        .options(joinedload(ClassSession.attendances), joinedload(ClassSession.external_guests))
+        .filter(ClassSession.date >= week_start_iso, ClassSession.date <= week_end_iso)
+        .order_by(ClassSession.id.desc())
+        .all()
+    )
+
+    # Escrita restrita por vínculo: apenas ADMIN gerencia todos; SENSEI e INSTRUCTOR apenas os vinculados
+    if current_user:
+        allowed_dojo_ids = get_user_allowed_dojo_ids(db, current_user)
+        manageable_dojos = [d for d in dojos if d.id in allowed_dojo_ids]
     else:
-        dojos = all_dojos
-        schedules = all_schedules
-        students = all_students
-        week_sessions = (
-            db.query(ClassSession)
-            .options(joinedload(ClassSession.attendances), joinedload(ClassSession.external_guests))
-            .filter(ClassSession.date >= week_start_iso, ClassSession.date <= week_end_iso)
-            .order_by(ClassSession.id.desc())
-            .all()
-        )
-        if current_role == "SENSEI":
-            allowed_dojo_ids = _get_sensei_allowed_dojo_ids(current_user, db)
-            manageable_dojos = [d for d in dojos if d.id in allowed_dojo_ids]
-        else:
-            allowed_dojo_ids = {d.id for d in dojos}
-            manageable_dojos = dojos
+        allowed_dojo_ids = {d.id for d in dojos}
+        manageable_dojos = dojos
 
     active_students_by_dojo: dict[int, int] = {}
-    for st in all_students:
+    for st in students:
         if st.dojo_id is not None:
             active_students_by_dojo[st.dojo_id] = active_students_by_dojo.get(st.dojo_id, 0) + 1
 
@@ -181,19 +155,20 @@ def schedule_page(request: Request, week_start: str = None, db: Session = Depend
                         ratio_str = f"{att_count}/0 (0%)"
                     status = "Realizado"
 
-                sessions_modal_data[str(sched.id)] = {
-                    "session_id": matching_session.id,
-                    "date": matching_session.date,
-                    "status": sess_status,
-                    "notes": matching_session.notes or "",
-                    "photo_url": matching_session.photo_url or "",
-                    "document_url": matching_session.document_url or "",
-                    "attended_user_ids": [att.user_id for att in matching_session.attendances] if sess_status == "REALIZADO" else [],
-                    "external_guests": [
-                        {"id": eg.id, "name": eg.name}
-                        for eg in sorted(matching_session.external_guests, key=lambda x: x.id)
-                    ] if sess_status == "REALIZADO" else [],
-                }
+                if sched.dojo_id in allowed_dojo_ids:
+                    sessions_modal_data[str(sched.id)] = {
+                        "session_id": matching_session.id,
+                        "date": matching_session.date,
+                        "status": sess_status,
+                        "notes": matching_session.notes or "",
+                        "photo_url": matching_session.photo_url or "",
+                        "document_url": matching_session.document_url or "",
+                        "attended_user_ids": [att.user_id for att in matching_session.attendances] if sess_status == "REALIZADO" else [],
+                        "external_guests": [
+                            {"id": eg.id, "name": eg.name}
+                            for eg in sorted(matching_session.external_guests, key=lambda x: x.id)
+                        ] if sess_status == "REALIZADO" else [],
+                    }
             else:
                 status = "Pendente"
                 ratio_str = None
@@ -459,6 +434,8 @@ async def create_session_attendance(
         )
 
     is_editing = session is not None
+    if session and not can_manage_dojo(db, current_user, session.dojo_id):
+        raise HTTPException(status_code=403, detail="Acesso negado. Você só pode editar sessões dos seus dojos.")
     wants_remove_photo = str(remove_photo).strip().lower() in ("1", "true", "on", "yes")
     wants_remove_doc = str(remove_document).strip().lower() in ("1", "true", "on", "yes")
 

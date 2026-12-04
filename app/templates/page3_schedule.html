@@ -9,9 +9,11 @@
         <p class="page-subtitle">Grade semanal de horários do Grupo RioAiki com lista de presenças e diários de treino.</p>
     </div>
     <div style="display: flex; gap: 0.5rem;">
+        {% if current_user and (current_user.role == 'ADMIN' or manageable_dojos|length > 0) %}
         <button class="btn btn-emerald" data-modal="modal-new-schedule">
             <i class="fa-solid fa-plus"></i> Novo Horário
         </button>
+        {% endif %}
         <button class="btn btn-amber" data-modal="modal-request-guest">
             <i class="fa-solid fa-user-check"></i> Aluno Convidado
         </button>
@@ -75,10 +77,16 @@
         </div>
 
         {% for item in col.cards %}
+        {% set can_edit_card = current_user and (current_user.role == 'ADMIN' or item.schedule.dojo_id in allowed_dojo_ids) %}
         <div class="diario-card {{ item.stripe }} filterable-item" 
              data-dojo="{{ item.schedule.dojo_id }}" 
              data-status="{{ item.status }}"
-             onclick="openSessionModal({{ item.schedule.id }}, '{{ item.schedule.title|replace('\'', '\\\'') }}', '{{ item.schedule.dojo.name|replace('\'', '\\\'') }}', {{ item.schedule.dojo_id }}, [{% if item.session and item.session.attendances %}{% for att in item.session.attendances %}{{ att.user_id }},{% endfor %}{% endif %}], '{{ item.session.date if item.session else col.date_iso }}')">
+             {% if can_edit_card %}
+             onclick="openSessionModal({{ item.schedule.id }}, '{{ item.schedule.title|replace('\'', '\\\'') }}', '{{ item.schedule.dojo.name|replace('\'', '\\\'') }}', {{ item.schedule.dojo_id }}, [{% if item.session and item.session.attendances %}{% for att in item.session.attendances %}{{ att.user_id }},{% endfor %}{% endif %}], '{{ item.session.date if item.session else col.date_iso }}')"
+             {% else %}
+             style="cursor: default;"
+             title="Visualização somente leitura (Dojo não vinculado)"
+             {% endif %}>
             
             <div class="diario-card-header">
                 <span class="diario-time">
@@ -91,8 +99,10 @@
                     {% if item.session and item.session.document_url %}
                         <i class="fa-solid fa-file-lines" style="color: var(--accent-amber); font-size: 0.75rem; margin-right: 4px;" title="Anexo / Plano de Aula"></i>
                     {% endif %}
-                    {% if current_user and (current_user.role == 'ADMIN' or item.schedule.dojo_id in allowed_dojo_ids) %}
+                    {% if can_edit_card %}
                     <i class="fa-solid fa-ellipsis diario-menu" title="Editar Horário" onclick="event.stopPropagation(); openEditScheduleModal({{ item.schedule.id }}, {{ item.schedule.dojo_id }}, '{{ item.schedule.weekday }}', '{{ item.schedule.title|replace('\'', '\\\'') }}', '{{ item.schedule.start_time }}', '{{ item.schedule.end_time }}', {{ item.schedule.instructor_sensei_id or 'null' }})"></i>
+                    {% else %}
+                    <i class="fa-solid fa-lock" title="Somente leitura (Dojo não vinculado)" style="color: var(--text-dim); font-size: 0.72rem;"></i>
                     {% endif %}
                 </div>
             </div>
@@ -472,6 +482,8 @@
 <script>
 const INITIAL_WEEK_START = "{{ week_start_iso }}";
 const SESSIONS_MODAL_DATA = {{ sessions_modal_data | tojson }};
+const SCHEDULE_IS_ADMIN = {{ 'true' if (current_user and current_user.role == 'ADMIN') else 'false' }};
+const ALLOWED_DOJO_IDS = new Set({{ allowed_dojo_ids | list | tojson }}.map(String));
 
 function parseISODateLocal(isoStr) {
     if (!isoStr || typeof isoStr !== 'string') return getMonday(new Date());
@@ -587,6 +599,9 @@ function updateEditDefaultInstructor(dojoSelect) {
 }
 
 function openEditScheduleModal(scheduleId, dojoId, weekday, title, startTime, endTime, instructorId) {
+    if (!SCHEDULE_IS_ADMIN && !ALLOWED_DOJO_IDS.has(String(dojoId))) {
+        return;
+    }
     document.getElementById('edit-schedule-form').action = '/api/schedules/' + scheduleId + '/update';
     const deleteForm = document.getElementById('delete-schedule-form');
     if (deleteForm) {
@@ -741,6 +756,9 @@ async function cancelSessionOnDate() {
 }
 
 function openSessionModal(scheduleId, title, dojoName, dojoId, attendedUserIds = [], sessionDate = '') {
+    if (!SCHEDULE_IS_ADMIN && !ALLOWED_DOJO_IDS.has(String(dojoId))) {
+        return;
+    }
     const sessionData = SESSIONS_MODAL_DATA[String(scheduleId)] || null;
     const effectiveAttendedIds = sessionData ? (sessionData.attended_user_ids || []) : attendedUserIds;
     const effectiveDate = (sessionData && sessionData.date) ? sessionData.date : sessionDate;

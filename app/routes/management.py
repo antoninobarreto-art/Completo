@@ -112,11 +112,18 @@ def management_page(request: Request, tab: str = None, dojo_id: str = None, stat
         instructor_dojos_map.setdefault(link.user_id, []).append(link.dojo_id)
         dojo_instructors_map.setdefault(link.dojo_id, []).append(link.user_id)
 
+    dojos_by_id = {d.id: d for d in all_dojos}
     dojo_linked_instructors_map: dict[int, list[User]] = {}
     for d_id, uids in dojo_instructors_map.items():
         linked_users = [users_by_id[uid] for uid in uids if uid in users_by_id]
         linked_users.sort(key=lambda u: (_normalize_sort_name(u.name), u.id or 0))
         dojo_linked_instructors_map[d_id] = linked_users
+
+    instructor_linked_dojo_names_map: dict[int, list[str]] = {}
+    for uid, d_ids in instructor_dojos_map.items():
+        names = [dojos_by_id[d_id].name for d_id in d_ids if d_id in dojos_by_id]
+        names.sort(key=_normalize_sort_name)
+        instructor_linked_dojo_names_map[uid] = names
 
     all_senseis = sorted(
         db.query(User).filter(or_(User.role.in_(["SENSEI", "ADMIN", "INSTRUCTOR"]), User.is_sensei == True)).all(),
@@ -249,6 +256,7 @@ def management_page(request: Request, tab: str = None, dojo_id: str = None, stat
         "students": students,
         "student_attendance_counts": student_attendance_counts,
         "instructor_dojos_map": instructor_dojos_map,
+        "instructor_linked_dojo_names_map": instructor_linked_dojo_names_map,
         "dojo_instructors_map": dojo_instructors_map,
         "dojo_linked_instructors_map": dojo_linked_instructors_map,
         "sensei_managed_dojos": sensei_managed_dojos,

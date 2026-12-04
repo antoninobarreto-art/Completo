@@ -286,6 +286,12 @@
                     <div title="Dojo Principal: {{ sensei.dojo.name if sensei.dojo else 'RioAiki Geral' }}" style="min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="fa-solid fa-torii-gate" style="color: var(--accent-cyan);"></i> Dojo Principal: <strong>{{ sensei.dojo.name if sensei.dojo else 'RioAiki Geral' }}</strong></div>
                     <span style="font-size: 0.7rem; color: var(--accent-cyan); font-weight: 700; background: rgba(56, 189, 248, 0.12); padding: 1px 6px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.3); white-space: nowrap; flex-shrink: 0;"><i class="fa-solid fa-list-check"></i> Histórico</span>
                 </div>
+                {% if sensei.role == 'INSTRUCTOR' %}
+                {% set linked_names = instructor_linked_dojo_names_map.get(sensei.id, []) %}
+                <div title="Dojos Vinculados: {{ linked_names|join(', ') if linked_names else 'Nenhum' }}" style="min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    <i class="fa-solid fa-link" style="color: var(--accent-cyan);"></i> Dojos Vinculados: <strong>{{ linked_names|join(', ') if linked_names else 'Nenhum' }}</strong>
+                </div>
+                {% endif %}
                 <div><i class="fa-solid fa-clock-rotate-left" style="color: var(--accent-cyan);"></i> Total de Treinos: <strong style="color: var(--accent-cyan); font-size: 0.95rem;">{{ sensei.total_attendances }}</strong> <small style="color: var(--text-dim);">(Ver aulas)</small></div>
             </div>
 

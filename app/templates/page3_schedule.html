@@ -88,7 +88,7 @@
              {% if can_edit_card %}
              data-title="{{ item.schedule.title }}"
              data-dojo-name="{{ item.schedule.dojo.name }}"
-             data-attendee-ids="{{ ((item.session.attendances | map(attribute='user_id') | list) if (item.session and item.session.attendances) else []) | tojson }}"
+             data-attendee-ids="{{ ((item.session.attendances | map(attribute='user_id') | list) if (item.session and item.session.attendances) else []) | tojson | forceescape }}"
              data-session-date="{{ item.session.date if item.session else col.date_iso }}"
              onclick="openSessionModal({{ item.schedule.id }}, this.dataset.title, this.dataset.dojoName, {{ item.schedule.dojo_id }}, JSON.parse(this.dataset.attendeeIds), this.dataset.sessionDate)"
              {% else %}
@@ -120,7 +120,7 @@
                         'specific_date': item.specific_date or '',
                         'description': item.description or ''
                     } %}
-                    <i class="fa-solid fa-ellipsis diario-menu" title="Editar Horário" data-schedule-payload="{{ sched_payload | tojson }}" onclick="event.stopPropagation(); const p = JSON.parse(this.dataset.schedulePayload); openEditScheduleModal({{ item.schedule.id }}, p.dojo_id, p.weekday, p.title, p.start_time, p.end_time, p.instructor_sensei_id, p.is_extraordinary, p.specific_date, p.description)"></i>
+                    <i class="fa-solid fa-ellipsis diario-menu" title="Editar Horário" data-schedule-payload="{{ sched_payload | tojson | forceescape }}" onclick="event.stopPropagation(); const p = JSON.parse(this.dataset.schedulePayload); openEditScheduleModal({{ item.schedule.id }}, p.dojo_id, p.weekday, p.title, p.start_time, p.end_time, p.instructor_sensei_id, p.is_extraordinary, p.specific_date, p.description)"></i>
                     {% else %}
                     <i class="fa-solid fa-lock" title="Somente leitura (Dojo não vinculado)" style="color: var(--text-dim); font-size: 0.72rem;"></i>
                     {% endif %}

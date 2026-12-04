@@ -264,6 +264,7 @@ async def security_headers_middleware(request: Request, call_next):
         "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com; "
         "img-src 'self' data: blob: https:; "
         "connect-src 'self'; "
+        "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; "
         "frame-ancestors 'none'; "
         "object-src 'none'; "
         "base-uri 'self'; "

@@ -70,7 +70,7 @@
             </div>
             <div style="display: flex; gap: 0.4rem;">
                 {% set item_payload = {'id': item.id, 'title': item.title, 'category': item.category, 'price': item.price or 0.0, 'description': item.description, 'photo_url': item.photo_url or ''} %}
-                <button class="btn btn-secondary btn-sm" style="flex: 1;" data-classified-payload="{{ item_payload | tojson }}" onclick="openEditClassifiedModal(JSON.parse(this.dataset.classifiedPayload))">
+                <button class="btn btn-secondary btn-sm" style="flex: 1;" data-classified-payload="{{ item_payload | tojson | forceescape }}" onclick="openEditClassifiedModal(JSON.parse(this.dataset.classifiedPayload))">
                     <i class="fa-solid fa-pen-to-square"></i> Editar Anúncio
                 </button>
                 <form action="/api/classifieds/{{ item.id }}/delete" method="POST" data-confirm="Tem certeza que deseja excluir este anúncio?">
@@ -119,7 +119,7 @@
 
             <div style="display: flex; gap: 0.4rem;">
                 {% set item_payload = {'id': item.id, 'title': item.title, 'category': item.category, 'price': item.price or 0.0, 'description': item.description, 'photo_url': item.photo_url or ''} %}
-                <button class="btn btn-secondary btn-sm" style="flex: 1;" data-classified-payload="{{ item_payload | tojson }}" onclick="openEditClassifiedModal(JSON.parse(this.dataset.classifiedPayload))">
+                <button class="btn btn-secondary btn-sm" style="flex: 1;" data-classified-payload="{{ item_payload | tojson | forceescape }}" onclick="openEditClassifiedModal(JSON.parse(this.dataset.classifiedPayload))">
                     <i class="fa-solid fa-pen-to-square"></i> Editar Anúncio
                 </button>
                 <form action="/api/classifieds/{{ item.id }}/delete" method="POST" data-confirm="Tem certeza que deseja excluir este anúncio?">
@@ -203,7 +203,7 @@
             {% if current_user and (current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] or current_user.sub|int == item.author_id) %}
             <div style="display: flex; gap: 0.4rem; justify-content: flex-end; margin-top: 0.2rem;">
                 {% set item_payload = {'id': item.id, 'title': item.title, 'category': item.category, 'price': item.price or 0.0, 'description': item.description, 'photo_url': item.photo_url or ''} %}
-                <button type="button" class="btn btn-secondary btn-sm" data-classified-payload="{{ item_payload | tojson }}" onclick="openEditClassifiedModal(JSON.parse(this.dataset.classifiedPayload))">
+                <button type="button" class="btn btn-secondary btn-sm" data-classified-payload="{{ item_payload | tojson | forceescape }}" onclick="openEditClassifiedModal(JSON.parse(this.dataset.classifiedPayload))">
                     <i class="fa-solid fa-pen-to-square"></i> Editar Anúncio
                 </button>
                 <form action="/api/classifieds/{{ item.id }}/delete" method="POST" data-confirm="Excluir este anúncio?" style="display: inline;">

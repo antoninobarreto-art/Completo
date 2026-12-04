@@ -4,9 +4,12 @@ DOJOCHO - Testes automatizados de segurança P0/P1 (Stored XSS, photo_url, new_p
 Usa banco SQLite temporário isolado via dependency_overrides[get_db] para nunca alterar rioaiki.db.
 """
 
+import json
 import os
 import sys
 import tempfile
+from datetime import date
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -18,7 +21,16 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base, get_db
 from app.main import app
-from app.models import Classified, Dojo, DojoInstructor, User
+from app.models import (
+    Attendance,
+    ClassSchedule,
+    ClassSession,
+    Classified,
+    Dojo,
+    DojoInstructor,
+    FinancialTransaction,
+    User,
+)
 from app.security.auth import create_access_token, hash_password, verify_password
 from app.utils import sanitize_photo_url
 
@@ -255,6 +267,7 @@ def test_security_headers_csp_hsts_and_permissions_policy():
     r_dev = client.get("/login")
     assert r_dev.status_code == 200
     csp = r_dev.headers.get("content-security-policy", "")
+    assert "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com" in csp
     assert "frame-ancestors 'none'" in csp
     assert "object-src 'none'" in csp
     assert r_dev.headers.get("permissions-policy") == "geolocation=(), microphone=()"
@@ -369,3 +382,195 @@ def test_csrf_protection_origin_referer_and_double_submit_cookie():
         app.dependency_overrides.clear()
         tmp_engine.dispose()
         Path(db_file).unlink(missing_ok=True)
+
+
+class _DataPayloadHTMLParser(HTMLParser):
+    """Extrai todos os atributos data-*-payload e data-attendee-ids do HTML renderizado."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.payload_attrs: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if name == "data-attendee-ids" or (name.startswith("data-") and name.endswith("-payload")):
+                self.payload_attrs.append((name, value if value is not None else ""))
+
+
+def _extract_and_parse_payloads(html_text: str) -> dict[str, list]:
+    parser = _DataPayloadHTMLParser()
+    parser.feed(html_text)
+    parsed: dict[str, list] = {}
+    for attr_name, raw_val in parser.payload_attrs:
+        assert raw_val.strip() != "", f"Atributo {attr_name} vazio ou truncado"
+        obj = json.loads(raw_val)
+        parsed.setdefault(attr_name, []).append(obj)
+    return parsed
+
+
+def test_modal_json_data_attributes_escaped_and_parseable():
+    """Garante que | tojson | forceescape evita truncamento em atributos HTML com aspas e barras."""
+    db_file, tmp_engine, SessionMaker = _build_temp_db()
+    tricky_dojo_name = 'Dojo "RioAiki" O\'Neill \\ Central'
+    tricky_student_name = 'Aluno "Teste" D\'Angelo \\ 100%'
+    tricky_sched_title = 'Aula "Bukiwaza" O\'Sensei \\ Avançada'
+    tricky_classified_title = 'Hakama "Preto" D\'Ávila \\ Tam. G'
+    tricky_tx_desc = 'Mensalidade "Abril" O\'Neill \\ PIX'
+
+    try:
+        db = SessionMaker()
+        try:
+            dojo = db.query(Dojo).filter(Dojo.id == 1).first()
+            dojo.name = tricky_dojo_name
+            dojo.address = 'Rua "das Flores", 10 \\ Bloco \'B\''
+
+            student = db.query(User).filter(User.id == 10).first()
+            student.name = tricky_student_name
+            student.medical_notes = 'Alergia a "dipirona" / \'penicilina\' \\ obs'
+
+            today = date.today()
+            weekday_names = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+            today_weekday = weekday_names[today.weekday()]
+
+            sched = ClassSchedule(
+                id=1,
+                dojo_id=1,
+                instructor_sensei_id=2,
+                weekday=today_weekday,
+                start_time="19:00",
+                end_time="20:30",
+                title=tricky_sched_title,
+                description='Descrição com "aspas duplas", \'simples\' e \\ barra',
+            )
+            db.add(sched)
+            db.flush()
+
+            session = ClassSession(
+                id=1,
+                schedule_id=1,
+                dojo_id=1,
+                date=today.strftime("%Y-%m-%d"),
+                instructor_sensei_id=2,
+                status="REALIZADO",
+            )
+            db.add(session)
+            db.flush()
+            db.add(Attendance(session_id=1, user_id=10, is_guest=False, guest_approved=True))
+
+            db.add(
+                Classified(
+                    id=2,
+                    author_id=10,
+                    title=tricky_classified_title,
+                    description='Estado "novo", sem \'rasgos\' \\ original',
+                    category="Dogi/Kimono",
+                    price=280.0,
+                    status="APPROVED",
+                )
+            )
+            db.add(
+                Classified(
+                    id=3,
+                    author_id=10,
+                    title='Bokken "Carvalho" \\ \'Reprovado\'',
+                    description='Com "detalhe" \\ \'teste\'',
+                    category="Armas",
+                    price=120.0,
+                    status="REJECTED",
+                    rejection_reason="Foto escura",
+                )
+            )
+
+            db.add(
+                FinancialTransaction(
+                    id=1,
+                    description=tricky_tx_desc,
+                    amount=250.0,
+                    type="RECEITA",
+                    category="Mensalidade",
+                    dojo_id=1,
+                    user_id=10,
+                    due_date=today.strftime("%Y-%m-%d"),
+                    status="PENDING",
+                    payment_method="PIX",
+                    notes='Obs "especial" \'teste\' \\ ok',
+                )
+            )
+            db.commit()
+
+            admin = db.query(User).filter(User.id == 1).first()
+            student = db.query(User).filter(User.id == 10).first()
+        finally:
+            db.close()
+
+        c_admin = _make_client(SessionMaker, admin)
+        c_student = _make_client(SessionMaker, student)
+
+        # 1. /management (dojos, senseis, students)
+        r_dojos = c_admin.get("/management?tab=dojos")
+        assert r_dojos.status_code == 200
+        dojos_payloads = _extract_and_parse_payloads(r_dojos.text)
+        assert "data-dojo-payload" in dojos_payloads
+        assert any(p.get("name") == tricky_dojo_name for p in dojos_payloads["data-dojo-payload"])
+
+        r_senseis = c_admin.get("/management?tab=senseis")
+        assert r_senseis.status_code == 200
+        senseis_payloads = _extract_and_parse_payloads(r_senseis.text)
+        assert "data-user-payload" in senseis_payloads
+        assert len(senseis_payloads["data-user-payload"]) >= 1
+
+        r_students = c_admin.get("/management?tab=students")
+        assert r_students.status_code == 200
+        students_payloads = _extract_and_parse_payloads(r_students.text)
+        assert "data-user-payload" in students_payloads
+        assert any(p.get("name") == tricky_student_name for p in students_payloads["data-user-payload"])
+
+        # 2. /schedule
+        r_sched = c_admin.get("/schedule")
+        assert r_sched.status_code == 200
+        sched_payloads = _extract_and_parse_payloads(r_sched.text)
+        assert "data-schedule-payload" in sched_payloads
+        assert "data-attendee-ids" in sched_payloads
+        assert any(p.get("title") == tricky_sched_title for p in sched_payloads["data-schedule-payload"])
+        assert any(isinstance(ids, list) and 10 in ids for ids in sched_payloads["data-attendee-ids"])
+
+        # 3. /classifieds (admin vê aprovados; student vê pendentes, aprovados e reprovados)
+        r_cls_admin = c_admin.get("/classifieds")
+        assert r_cls_admin.status_code == 200
+        cls_admin_payloads = _extract_and_parse_payloads(r_cls_admin.text)
+        assert "data-classified-payload" in cls_admin_payloads
+        assert any(p.get("title") == tricky_classified_title for p in cls_admin_payloads["data-classified-payload"])
+
+        r_cls_student = c_student.get("/classifieds")
+        assert r_cls_student.status_code == 200
+        cls_student_payloads = _extract_and_parse_payloads(r_cls_student.text)
+        assert "data-classified-payload" in cls_student_payloads
+        assert len(cls_student_payloads["data-classified-payload"]) >= 3
+
+        # 4. /financial
+        r_fin = c_admin.get("/financial?view=students")
+        assert r_fin.status_code == 200
+        fin_payloads = _extract_and_parse_payloads(r_fin.text)
+        assert "data-tx-payload" in fin_payloads
+        assert any(p.get("description") == tricky_tx_desc for p in fin_payloads["data-tx-payload"])
+    finally:
+        app.dependency_overrides.clear()
+        tmp_engine.dispose()
+        Path(db_file).unlink(missing_ok=True)
+
+
+def test_dashboard_chart_light_theme_colors_sync():
+    """Garante que o gráfico do dashboard lê CSS vars de document.body e atualiza ao alternar tema."""
+    dash_tpl = (ROOT_DIR / "app" / "templates" / "page1_dashboard.html").read_text(encoding="utf-8")
+    app_js = (ROOT_DIR / "app" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+
+    assert "getComputedStyle(document.body)" in dash_tpl
+    assert "getComputedStyle(document.documentElement)" not in dash_tpl
+    assert "window.updateChartThemeColors = function()" in dash_tpl
+    assert "myChart.options.plugins.legend.labels.color" in dash_tpl
+    assert "myChart.options.scales.y.ticks.color" in dash_tpl
+    assert "myChart.options.scales.x.ticks.color" in dash_tpl
+    assert "myChart.update()" in dash_tpl
+
+    assert "window.updateChartThemeColors" in app_js
+

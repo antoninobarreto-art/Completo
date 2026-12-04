@@ -538,7 +538,7 @@
                                     {% endif %}
                                 </form>
                                 {% set tx_payload = {'id': tx.id, 'description': tx.description or '', 'amount': tx.amount, 'type': tx.type or '', 'category': tx.category or '', 'due_date': tx.due_date or '', 'status': tx.status or '', 'dojo_id': tx.dojo_id or '', 'user_id': tx.user_id or '', 'payment_method': tx.payment_method or '', 'notes': tx.notes or ''} %}
-                                <button type="button" class="btn btn-secondary btn-sm" data-tx-payload="{{ tx_payload | tojson }}" onclick="const p = JSON.parse(this.dataset.txPayload); openEditModal(p.id, p.description, p.amount, p.type, p.category, p.due_date, p.status, p.dojo_id, p.user_id, p.payment_method, p.notes)" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" title="Editar Lançamento">
+                                <button type="button" class="btn btn-secondary btn-sm" data-tx-payload="{{ tx_payload | tojson | forceescape }}" onclick="const p = JSON.parse(this.dataset.txPayload); openEditModal(p.id, p.description, p.amount, p.type, p.category, p.due_date, p.status, p.dojo_id, p.user_id, p.payment_method, p.notes)" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" title="Editar Lançamento">
                                     <i class="fa-solid fa-pen"></i> Editar
                                 </button>
                                 <form action="/api/financial/{{ tx.id }}/delete" method="POST" style="display: inline;" data-confirm="Excluir esta cobrança de aluno?">

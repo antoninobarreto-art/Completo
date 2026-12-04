@@ -74,6 +74,7 @@ class User(Base):
     classifieds = relationship("Classified", back_populates="author", cascade="all, delete-orphan")
     guest_requests = relationship("GuestApproval", back_populates="student", foreign_keys="GuestApproval.student_id")
     instructor_links = relationship("DojoInstructor", back_populates="user", cascade="all, delete-orphan")
+    notification_reads = relationship("UserNotificationRead", back_populates="user", cascade="all, delete-orphan")
 
 
 class DojoInstructor(Base):
@@ -215,6 +216,7 @@ class Event(Base):
     presences = relationship("EventPresence", back_populates="event", cascade="all, delete-orphan")
     tasks = relationship("EventTask", back_populates="event", cascade="all, delete-orphan")
     external_participants = relationship("EventExternalParticipant", back_populates="event", cascade="all, delete-orphan")
+    notifications = relationship("Notification", back_populates="event", cascade="all, delete-orphan")
 
 
 class EventPresence(Base):
@@ -281,5 +283,46 @@ class FinancialTransaction(Base):
     # Relationships
     dojo = relationship("Dojo", foreign_keys=[dojo_id])
     user = relationship("User", foreign_keys=[user_id])
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    notification_key = Column(String, unique=True, index=True, nullable=False)
+    category = Column(String, nullable=False, default="EVENT_NEW", index=True)
+    title = Column(String, nullable=False)
+    message = Column(Text, nullable=False)
+    link_url = Column(String, nullable=True)
+    target_role = Column(String, nullable=True, index=True)  # None/"ALL" ou "STAFF"
+    dojo_id = Column(Integer, ForeignKey("dojos.id", ondelete="SET NULL"), index=True, nullable=True)
+    event_id = Column(Integer, ForeignKey("events.id", ondelete="CASCADE"), index=True, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
+
+    dojo = relationship("Dojo", foreign_keys=[dojo_id])
+    event = relationship("Event", back_populates="notifications", foreign_keys=[event_id])
+    created_by = relationship("User", foreign_keys=[created_by_user_id])
+    reads = relationship("UserNotificationRead", back_populates="notification", cascade="all, delete-orphan")
+
+
+class UserNotificationRead(Base):
+    __tablename__ = "notification_reads"
+
+    id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    notification_key = Column(String, nullable=False, index=True)
+    notification_id = Column(Integer, ForeignKey("notifications.id", ondelete="CASCADE"), nullable=True, index=True)
+    is_read = Column(Boolean, nullable=False, default=True)
+    read_at = Column(DateTime, default=utc_now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "notification_key", name="uq_notification_reads_user_key"),
+    )
+
+    user = relationship("User", back_populates="notification_reads", foreign_keys=[user_id])
+    notification = relationship("Notification", back_populates="reads", foreign_keys=[notification_id])
+
 
 

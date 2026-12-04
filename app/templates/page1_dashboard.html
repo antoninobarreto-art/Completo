@@ -503,6 +503,132 @@
     <!-- RIGHT COLUMN -->
     <div style="display: flex; flex-direction: column; gap: 2rem;">
 
+        <!-- ALERTAS & PRÓXIMOS EVENTOS (SPRINT 3 - v2.7.0) -->
+        <div class="card" id="alertas-proximos-eventos" style="border-color: rgba(6, 182, 212, 0.32); scroll-margin-top: 100px;">
+            <div class="card-header">
+                <h3 class="card-title" style="display: flex; align-items: center; gap: 0.5rem;">
+                    <i class="fa-solid fa-bell" style="color: var(--accent-cyan);"></i> Alertas &amp; Próximos Eventos
+                </h3>
+                {% if unread_notifications_count %}
+                <span class="badge badge-cyan">{{ unread_notifications_count }} {{ 'Novo' if unread_notifications_count == 1 else 'Novos' }}</span>
+                {% else %}
+                <span class="badge badge-emerald">Em Dia</span>
+                {% endif %}
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 0.9rem;">
+                <!-- EVENTOS NOS PRÓXIMOS 7 DIAS -->
+                <div>
+                    <div style="font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: 700; margin-bottom: 0.5rem; display: flex; align-items: center; justify-content: space-between;">
+                        <span><i class="fa-solid fa-calendar-week" style="color: var(--accent-cyan);"></i> Próximos 7 Dias</span>
+                        <a href="/events" style="font-size: 0.75rem; font-weight: 600;">Ver Eventos</a>
+                    </div>
+                    {% if upcoming_events_7d or upcoming_extra_classes_7d %}
+                    <div style="display: flex; flex-direction: column; gap: 0.55rem;">
+                        {% for ev in upcoming_events_7d %}
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 0.65rem 0.85rem;">
+                            <div style="min-width: 0; flex: 1;">
+                                <a href="{{ ev.link_url }}" style="font-weight: 700; font-size: 0.9rem; color: var(--text-main); display: block;">{{ ev.title }}</a>
+                                <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 0.15rem;">
+                                    <i class="fa-regular fa-clock" style="color: var(--accent-cyan);"></i> {{ ev.date_br }} · <i class="fa-solid fa-location-dot" style="color: var(--accent-cyan);"></i> {{ ev.location }}
+                                </div>
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 0.45rem; flex-shrink: 0;">
+                                {% if ev.is_registered %}
+                                <span class="badge badge-emerald"><i class="fa-solid fa-circle-check"></i> Inscrito</span>
+                                {% else %}
+                                <form action="{{ ev.register_url }}" method="POST" style="margin: 0;">
+                                    <button type="submit" class="btn btn-primary btn-sm" style="padding: 0.28rem 0.65rem; font-size: 0.75rem;">
+                                        <i class="fa-solid fa-check"></i> Confirmar presença
+                                    </button>
+                                </form>
+                                {% endif %}
+                                <a href="{{ ev.link_url }}" class="btn btn-secondary btn-sm" style="padding: 0.28rem 0.55rem; font-size: 0.75rem;" title="Abrir evento">
+                                    <i class="fa-solid fa-arrow-right"></i>
+                                </a>
+                            </div>
+                        </div>
+                        {% endfor %}
+                        {% for ec in upcoming_extra_classes_7d %}
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: var(--radius-sm); padding: 0.65rem 0.85rem;">
+                            <div style="min-width: 0; flex: 1;">
+                                <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+                                    <span class="badge badge-amber" style="font-size: 0.68rem;"><i class="fa-solid fa-star"></i> Aula Extraordinária</span>
+                                    <a href="{{ ec.link_url }}" style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">{{ ec.title }}</a>
+                                </div>
+                                <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 0.2rem;">
+                                    <i class="fa-regular fa-clock" style="color: var(--accent-amber);"></i> {{ ec.date_br }}{% if ec.time_range %} ({{ ec.time_range }}){% endif %} · <i class="fa-solid fa-torii-gate" style="color: var(--accent-amber);"></i> {{ ec.dojo_name }}
+                                </div>
+                                {% if ec.description %}
+                                <div style="font-size: 0.74rem; color: var(--text-dim); margin-top: 0.15rem;">{{ ec.description }}</div>
+                                {% endif %}
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 0.45rem; flex-shrink: 0;">
+                                <a href="{{ ec.link_url }}" class="btn btn-secondary btn-sm" style="padding: 0.28rem 0.65rem; font-size: 0.75rem;" title="Ver aula na grade semanal">
+                                    <i class="fa-solid fa-calendar-days"></i> Ver na Grade
+                                </a>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div style="font-size: 0.82rem; color: var(--text-muted); background: var(--bg-surface); border: 1px dashed var(--border-color); border-radius: var(--radius-sm); padding: 0.65rem 0.85rem;">
+                        Nenhum evento ou aula extraordinária programada para os próximos 7 dias.
+                    </div>
+                    {% endif %}
+                </div>
+
+                <!-- ALERTAS OPERACIONAIS (SOMENTE ADMIN, SENSEI E INSTRUCTOR) -->
+                {% if current_user and current_user.role in ['ADMIN', 'SENSEI', 'INSTRUCTOR'] %}
+                <div style="border-top: 1px solid var(--border-color); padding-top: 0.85rem; display: flex; flex-direction: column; gap: 0.65rem;">
+                    <div style="font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: 700;">
+                        <i class="fa-solid fa-list-check" style="color: var(--accent-amber);"></i> Alertas Operacionais dos Seus Dojos
+                    </div>
+
+                    {% if pending_diaries_7d %}
+                    <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: var(--radius-sm); padding: 0.65rem 0.85rem;">
+                        <div style="font-size: 0.8rem; font-weight: 700; color: var(--accent-amber); margin-bottom: 0.4rem;">
+                            <i class="fa-solid fa-clipboard-list"></i> Diários de Aula Pendentes ({{ pending_diaries_7d|length }})
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+                            {% for diary in pending_diaries_7d %}
+                            <a href="{{ diary.link_url }}" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.78rem; color: var(--text-main);">
+                                <span>{{ diary.schedule_title }} · <small style="color: var(--text-muted);">{{ diary.dojo_name }}</small></span>
+                                <span class="badge badge-amber" style="font-size: 0.7rem;">{{ diary.date_br }}</span>
+                            </a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if ready_for_exam_alerts %}
+                    <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: var(--radius-sm); padding: 0.65rem 0.85rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
+                            <span style="font-size: 0.8rem; font-weight: 700; color: var(--accent-emerald);">
+                                <i class="fa-solid fa-award"></i> Aptos a Exame nos Seus Dojos ({{ ready_for_exam_alerts|length }})
+                            </span>
+                            <a href="#aptos-exame" style="font-size: 0.74rem; font-weight: 600;">Ver Lista</a>
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">
+                            {% for st_alert in ready_for_exam_alerts[:5] %}
+                            <a href="#aptos-exame" class="badge badge-emerald" style="font-size: 0.72rem;" title="{{ st_alert.dojo_name }} · {{ st_alert.total_trainings }}/{{ st_alert.req_attendances }} treinos">
+                                {{ st_alert.user_name }} ({{ st_alert.belt_rank }})
+                            </a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if not pending_diaries_7d and not ready_for_exam_alerts %}
+                    <div style="font-size: 0.8rem; color: var(--text-muted); background: var(--bg-surface); border: 1px dashed var(--border-color); border-radius: var(--radius-sm); padding: 0.55rem 0.85rem;">
+                        Sem diários pendentes nos últimos 7 dias ou pendências operacionais abertas.
+                    </div>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
         {% if not current_user or current_user.role != 'STUDENT' %}
         <!-- NOVO: GRÁFICO DE FLUXO DE ALUNOS ATIVOS -->
         <div class="card" style="padding: 1.5rem; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md);">

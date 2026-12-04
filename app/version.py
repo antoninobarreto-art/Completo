@@ -2,12 +2,12 @@
 DOJOCHO - Módulo de Controle de Versão e Informações de Release
 """
 
-VERSION = "2.6.0"
-RELEASE_DATE = "2026-12-03"
-RELEASE_NAME = "Ordenação Alfabética, Status de Aulas, Isolamento por Perfil, Fallbacks de Imagem e Deploy Seguro"
+VERSION = "2.7.0"
+RELEASE_DATE = "2026-12-04"
+RELEASE_NAME = "Perfil Instrutor Multi-Dojo, Aulas Extraordinarias, Contagem Consolidada e Notificacoes Inteligentes"
 SYSTEM_NAME = "DOJOCHO - Sistema de Gerenciamento de Dojos de Aikido"
 ORGANIZATION = "Grupo RioAiki"
-MIN_DB_VERSION = "2.6.0"
+MIN_DB_VERSION = "2.7.0"
 
 DB_SCHEMA_VERSION = 1  # Versão numérica do esquema no SQLite (PRAGMA user_version)
 

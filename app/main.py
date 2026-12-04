@@ -84,6 +84,84 @@ def _ensure_sprint2_schema(target_engine=None):
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_class_schedules_is_extraordinary ON class_schedules (is_extraordinary)"))
 
 
+def _ensure_sprint3_schema(target_engine=None):
+    """Migração segura e idempotente da Sprint 3 (v2.7.0) para notificações e controle de leitura."""
+    bind_engine = target_engine or engine
+    with bind_engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS notifications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    notification_key TEXT NOT NULL UNIQUE,
+                    category TEXT NOT NULL DEFAULT 'EVENT_NEW',
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    link_url TEXT,
+                    target_role TEXT,
+                    dojo_id INTEGER REFERENCES dojos(id) ON DELETE SET NULL,
+                    event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,
+                    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    is_active BOOLEAN NOT NULL DEFAULT 1,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
+        notif_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(notifications)")).fetchall()]
+        if notif_cols:
+            if "category" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN category TEXT NOT NULL DEFAULT 'EVENT_NEW'"))
+            if "link_url" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN link_url TEXT"))
+            if "target_role" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN target_role TEXT"))
+            if "dojo_id" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN dojo_id INTEGER REFERENCES dojos(id) ON DELETE SET NULL"))
+            if "event_id" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN event_id INTEGER REFERENCES events(id) ON DELETE CASCADE"))
+            if "created_by_user_id" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL"))
+            if "is_active" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
+            if "created_at" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"))
+
+        conn.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS notification_reads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    notification_key TEXT NOT NULL,
+                    notification_id INTEGER REFERENCES notifications(id) ON DELETE CASCADE,
+                    is_read BOOLEAN NOT NULL DEFAULT 1,
+                    read_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, notification_key)
+                )
+                """
+            )
+        )
+        read_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(notification_reads)")).fetchall()]
+        if read_cols:
+            if "notification_id" not in read_cols:
+                conn.execute(text("ALTER TABLE notification_reads ADD COLUMN notification_id INTEGER REFERENCES notifications(id) ON DELETE CASCADE"))
+            if "is_read" not in read_cols:
+                conn.execute(text("ALTER TABLE notification_reads ADD COLUMN is_read BOOLEAN NOT NULL DEFAULT 1"))
+            if "read_at" not in read_cols:
+                conn.execute(text("ALTER TABLE notification_reads ADD COLUMN read_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"))
+
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notifications_notification_key ON notifications (notification_key)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notifications_category ON notifications (category)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notifications_event_id ON notifications (event_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notifications_dojo_id ON notifications (dojo_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notifications_is_active ON notifications (is_active)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notifications_created_at ON notifications (created_at)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_reads_user_id ON notification_reads (user_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_reads_notification_key ON notification_reads (notification_key)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_reads_notification_id ON notification_reads (notification_id)"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Iniciando {SYSTEM_NAME} - Versão: v{VERSION}")
@@ -111,6 +189,7 @@ async def lifespan(app: FastAPI):
     _ensure_class_session_status_column()
     _ensure_sprint1_schema(engine)
     _ensure_sprint2_schema(engine)
+    _ensure_sprint3_schema(engine)
     yield
 
 app = FastAPI(

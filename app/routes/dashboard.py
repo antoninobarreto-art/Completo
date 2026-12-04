@@ -8,6 +8,7 @@ import datetime
 from app.database import get_db
 from app.models import Dojo, User, GuestApproval, Classified, Event, EventPresence
 from app.security.rbac import get_instructor_dojo_ids
+from app.services.notifications import get_user_notifications, mark_notifications_read
 from app.services.training_counts import (
     COUNTED_EVENT_PRESENCE_STATUSES,
     extract_event_date_and_time,
@@ -185,6 +186,69 @@ def get_chart_data(request: Request, start_date: str = None, end_date: str = Non
         "attendances": attendances_values,
         "active_users": active_users_values
     }
+
+
+@router.get("/api/notifications")
+def list_user_notifications(request: Request, db: Session = Depends(get_db)):
+    current_user = getattr(request.state, "user", None)
+    if not current_user or not current_user.get("sub"):
+        raise HTTPException(status_code=401, detail="Não autenticado.")
+
+    summary = get_user_notifications(db, current_user)
+    return {
+        "notifications": summary["items"],
+        "items": summary["items"],
+        "unread_count": summary["unread_count"],
+        "total_count": summary["total_count"],
+    }
+
+
+@router.post("/api/notifications/mark-read")
+async def mark_user_notifications_read(request: Request, db: Session = Depends(get_db)):
+    current_user = getattr(request.state, "user", None)
+    if not current_user or not current_user.get("sub"):
+        raise HTTPException(status_code=401, detail="Não autenticado.")
+
+    notification_key: str | None = request.query_params.get("notification_key")
+    mark_all_raw = request.query_params.get("mark_all")
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        try:
+            payload = await request.json()
+            if isinstance(payload, dict):
+                if payload.get("notification_key") is not None:
+                    notification_key = str(payload.get("notification_key"))
+                if payload.get("mark_all") is not None:
+                    mark_all_raw = payload.get("mark_all")
+        except Exception:
+            pass
+    elif "application/x-www-form-urlencoded" in content_type or "multipart/form-data" in content_type:
+        form_data = await request.form()
+        if form_data.get("notification_key") is not None:
+            notification_key = str(form_data.get("notification_key"))
+        if form_data.get("mark_all") is not None:
+            mark_all_raw = form_data.get("mark_all")
+
+    if isinstance(mark_all_raw, bool):
+        mark_all = mark_all_raw
+    else:
+        mark_all = str(mark_all_raw or "").strip().lower() in ("1", "true", "on", "yes", "sim")
+
+    clean_key = notification_key.strip() if notification_key else None
+    if not mark_all and not clean_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Informe 'notification_key' ou 'mark_all=true' para marcar leitura.",
+        )
+
+    result = mark_notifications_read(
+        db,
+        current_user,
+        notification_key=clean_key,
+        mark_all=mark_all,
+    )
+    return result
 
 @router.get("/")
 def dashboard_page(request: Request, db: Session = Depends(get_db)):
@@ -472,6 +536,8 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
         "values": [72, 77, 68, 67, 70, active_students_count]
     }
 
+    notifications_summary = get_user_notifications(db, current_user)
+
     return templates.TemplateResponse(request=request, name="page1_dashboard.html", context={
         "active_page": "dashboard",
         "dojos_count": len(dojos),
@@ -489,6 +555,12 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
         "student_evolution": student_evolution,
         "student_attendance_history": student_attendance_history,
         "aniversariantes": aniversariantes,
+        "notifications_summary": notifications_summary,
+        "upcoming_events_7d": notifications_summary["upcoming_events"],
+        "upcoming_extra_classes_7d": notifications_summary["upcoming_extra_classes"],
+        "pending_diaries_7d": notifications_summary["pending_diaries"],
+        "ready_for_exam_alerts": notifications_summary["ready_for_exam_alerts"],
+        "unread_notifications_count": notifications_summary["unread_count"],
         "current_user": getattr(request.state, "user", None),
         "chart_data": chart_data
     })

@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initThemeToggle();
     initFilters();
     initModals();
+    initNotificationsBell();
 });
 
 // Theme Toggle Functionality (Claro / Escuro com persistência localStorage para Desktop e Mobile)
@@ -331,4 +332,191 @@ function togglePasswordVisibility(inputId, iconId) {
         }
     }
 }
+
+// Notifications Bell & Dropdown (Sprint 3 - v2.7.0)
+function initNotificationsBell() {
+    const desktopBtn = document.getElementById('notif-bell-btn');
+    const mobileBtn = document.getElementById('mobile-notif-bell-btn');
+    const dropdown = document.getElementById('notif-dropdown');
+    const listEl = document.getElementById('notif-dropdown-list');
+    const markAllBtn = document.getElementById('notif-mark-all-btn');
+    const badges = [
+        document.getElementById('notif-bell-badge'),
+        document.getElementById('mobile-notif-bell-badge')
+    ].filter(Boolean);
+
+    if (!dropdown || !listEl || (!desktopBtn && !mobileBtn)) return;
+
+    const categoryMeta = {
+        EVENT_NEW: { icon: 'fa-solid fa-bullhorn', color: '#06B6D4', bg: 'rgba(6, 182, 212, 0.16)' },
+        EVENT_RSVP: { icon: 'fa-solid fa-calendar-check', color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.18)' },
+        EVENT_UPCOMING: { icon: 'fa-solid fa-calendar-day', color: '#10B981', bg: 'rgba(16, 185, 129, 0.16)' },
+        EXTRA_CLASS: { icon: 'fa-solid fa-star', color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.18)' },
+        PENDING_DIARY: { icon: 'fa-solid fa-clipboard-list', color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.18)' },
+        EXAM_READY: { icon: 'fa-solid fa-award', color: '#10B981', bg: 'rgba(16, 185, 129, 0.18)' }
+    };
+
+    function updateBadgeCount(unreadCount) {
+        const count = Math.max(0, parseInt(unreadCount, 10) || 0);
+        badges.forEach(badge => {
+            badge.textContent = String(count);
+            badge.style.display = count > 0 ? 'inline-block' : 'none';
+        });
+        if (markAllBtn) {
+            markAllBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+        }
+    }
+
+    function renderNotifications(items) {
+        listEl.replaceChildren();
+        if (!Array.isArray(items) || items.length === 0) {
+            const emptyDiv = document.createElement('div');
+            emptyDiv.className = 'notif-empty';
+            emptyDiv.textContent = 'Nenhum alerta pendente no momento.';
+            listEl.appendChild(emptyDiv);
+            return;
+        }
+
+        items.forEach(item => {
+            const meta = categoryMeta[item.category] || {
+                icon: 'fa-solid fa-bell',
+                color: '#38BDF8',
+                bg: 'rgba(56, 189, 248, 0.16)'
+            };
+
+            const anchor = document.createElement('a');
+            anchor.href = item.link_url || '/';
+            anchor.className = `notif-item ${item.is_read ? 'notif-item-read' : 'notif-item-unread'}`;
+
+            const iconBox = document.createElement('div');
+            iconBox.className = 'notif-item-icon';
+            iconBox.style.background = meta.bg;
+            iconBox.style.color = meta.color;
+            const iconEl = document.createElement('i');
+            iconEl.className = meta.icon;
+            iconBox.appendChild(iconEl);
+
+            const contentDiv = document.createElement('div');
+            contentDiv.className = 'notif-item-content';
+
+            const titleDiv = document.createElement('div');
+            titleDiv.className = 'notif-item-title';
+            if (item.category === 'EXTRA_CLASS') {
+                const tagSpan = document.createElement('span');
+                tagSpan.className = 'badge badge-amber';
+                tagSpan.style.fontSize = '0.62rem';
+                tagSpan.style.marginRight = '0.35rem';
+                tagSpan.textContent = 'Aula Extraordinária';
+                titleDiv.appendChild(tagSpan);
+            }
+            const titleText = document.createElement('span');
+            titleText.textContent = item.title || 'Notificação';
+            titleDiv.appendChild(titleText);
+
+            const msgDiv = document.createElement('div');
+            msgDiv.className = 'notif-item-msg';
+            msgDiv.textContent = item.message || '';
+
+            contentDiv.appendChild(titleDiv);
+            contentDiv.appendChild(msgDiv);
+            anchor.appendChild(iconBox);
+            anchor.appendChild(contentDiv);
+
+            anchor.addEventListener('click', () => {
+                if (!item.is_read && item.notification_key) {
+                    fetch('/api/notifications/mark-read', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ notification_key: item.notification_key }),
+                        keepalive: true
+                    }).catch(() => {});
+                }
+                closeDropdown();
+            });
+
+            listEl.appendChild(anchor);
+        });
+    }
+
+    async function fetchNotifications() {
+        try {
+            const resp = await fetch('/api/notifications', { headers: { 'Accept': 'application/json' } });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            updateBadgeCount(data.unread_count);
+            renderNotifications(data.items || data.notifications || []);
+        } catch (err) {
+            console.error('Erro ao carregar notificações:', err);
+        }
+    }
+
+    function openDropdown() {
+        dropdown.style.display = 'block';
+        if (desktopBtn) {
+            desktopBtn.classList.add('active');
+            desktopBtn.setAttribute('aria-expanded', 'true');
+        }
+        fetchNotifications();
+    }
+
+    function closeDropdown() {
+        dropdown.style.display = 'none';
+        if (desktopBtn) {
+            desktopBtn.classList.remove('active');
+            desktopBtn.setAttribute('aria-expanded', 'false');
+        }
+    }
+
+    function toggleDropdown(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dropdown.style.display === 'block') {
+            closeDropdown();
+        } else {
+            openDropdown();
+        }
+    }
+
+    if (desktopBtn) desktopBtn.addEventListener('click', toggleDropdown);
+    if (mobileBtn) mobileBtn.addEventListener('click', toggleDropdown);
+
+    if (markAllBtn) {
+        markAllBtn.addEventListener('click', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+                const resp = await fetch('/api/notifications/mark-read', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mark_all: true })
+                });
+                if (!resp.ok) return;
+                const data = await resp.json();
+                updateBadgeCount(data.unread_count);
+                renderNotifications(data.items || []);
+            } catch (err) {
+                console.error('Erro ao marcar notificações como lidas:', err);
+            }
+        });
+    }
+
+    document.addEventListener('click', (e) => {
+        if (dropdown.style.display !== 'block') return;
+        const clickedInside = dropdown.contains(e.target)
+            || (desktopBtn && desktopBtn.contains(e.target))
+            || (mobileBtn && mobileBtn.contains(e.target));
+        if (!clickedInside) {
+            closeDropdown();
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && dropdown.style.display === 'block') {
+            closeDropdown();
+        }
+    });
+
+    fetchNotifications();
+}
+
 

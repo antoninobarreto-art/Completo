@@ -12,6 +12,7 @@ from app.security.rbac import (
     can_moderate_events_and_classifieds,
     get_instructor_dojo_ids,
 )
+from app.services.notifications import publish_event_notification
 from app.services.training_counts import sync_user_exam_readiness
 from app.utils import format_date_br, validate_image_upload, decode_and_validate_image
 from app.version import VERSION
@@ -196,6 +197,7 @@ async def create_event(
     db.add(new_event)
     db.commit()
     db.refresh(new_event)
+    publish_event_notification(db, new_event, created_by_user_id=current_user_id)
 
     # Process Tasks from Form
     form_data = await request.form()
@@ -625,6 +627,7 @@ async def update_event(
         if existing_ext.id not in kept_external_ids:
             db.delete(existing_ext)
 
+    publish_event_notification(db, event, created_by_user_id=event.created_by_user_id)
     db.commit()
     return RedirectResponse(url="/events", status_code=303)
 

@@ -28,6 +28,10 @@ from app.security.rbac import (
     get_sensei_allowed_dojo_ids,
     get_user_allowed_dojo_ids,
 )
+from app.services.notifications import (
+    publish_extraordinary_class_notification,
+    remove_extraordinary_class_notification,
+)
 from app.services.training_counts import (
     COUNTED_EVENT_PRESENCE_STATUSES,
     extract_event_date_and_time,
@@ -361,6 +365,13 @@ def create_schedule(
         description=clean_desc,
     )
     db.add(new_schedule)
+    db.flush()
+    if new_schedule.is_extraordinary:
+        publish_extraordinary_class_notification(
+            db,
+            new_schedule,
+            created_by_user_id=int(current_user.get("sub")),
+        )
     db.commit()
     return RedirectResponse(url=redirect_url, status_code=303)
 
@@ -434,6 +445,11 @@ def update_schedule(
     schedule.title = title
     if description is not None:
         schedule.description = description.strip() or None
+    publish_extraordinary_class_notification(
+        db,
+        schedule,
+        created_by_user_id=int(current_user.get("sub")),
+    )
     db.commit()
     return RedirectResponse(url=redirect_url, status_code=303)
 
@@ -456,6 +472,7 @@ def delete_schedule(schedule_id: int, request: Request, db: Session = Depends(ge
         {ClassSession.schedule_id: None}, synchronize_session=False
     )
     db.query(ClassSchedule).filter(ClassSchedule.id == schedule_id).delete(synchronize_session=False)
+    remove_extraordinary_class_notification(db, schedule_id)
     db.commit()
 
     accept_header = request.headers.get("accept", "")

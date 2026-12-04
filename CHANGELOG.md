@@ -5,6 +5,21 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.7.0] - 04/12/2026
+
+### Adicionado
+- **Sprint 1 — Perfil Instrutor Multi-Dojo & RBAC Granular (`app/security/rbac.py`, `dojo_instructors`)**: Adicionado o papel `INSTRUCTOR` com vínculo multi-dojo via tabela `dojo_instructors`, controle centralizado de permissões (`can_manage_dojo`, `can_manage_event`, `can_moderate_events_and_classifieds`), colunas `created_by_user_id` e `dojo_id` em `events`, migração idempotente `_ensure_sprint1_schema` e suíte `tests/test_instructor_rbac.py`.
+- **Sprint 2 — Aulas Extraordinárias, Eventos na Grade & Contagem Consolidada (`app/services/training_counts.py`, `/schedule`)**: Adicionado suporte a aulas isoladas/extraordinárias (`is_extraordinary`, `specific_date`, `description`) com migração idempotente `_ensure_sprint2_schema`, exibição integrada de eventos ativos na grade semanal `/schedule`, cálculo consolidado de treinos (aulas regulares + aulas extraordinárias + eventos confirmados) sincronizado em `/`, `/management` e `/api/users/{id}/attendances`, além da suíte `tests/test_sprint2_schedule_events.py`.
+- **Sprint 3 — Notificações de Eventos & Alertas Inteligentes (`app/services/notifications.py`, `notifications`, `notification_reads`)**: Implementadas tabelas de notificações e controle individual de leitura por usuário (`_ensure_sprint3_schema`), geração imediata de alertas ao publicar eventos, lembretes de eventos nos próximos 7 dias com status `"Inscrito"` vs `"Confirmar presença"`, alertas operacionais filtrados por dojo para `ADMIN`/`SENSEI`/`INSTRUCTOR` (diários `PENDENTE` dos últimos 7 dias e alunos aptos a exame), endpoints `GET /api/notifications` e `POST /api/notifications/mark-read`, sino global no cabeçalho (`app/templates/base.html`), card **Alertas & Próximos Eventos** no Painel (`app/templates/page1_dashboard.html`) e suíte `tests/test_sprint3_notifications.py`.
+
+### Alterado / Refatorado
+- **Atualização de Versão e Documentação**: Versão oficial atualizada de `v2.6.0` para `v2.7.0` via `scripts/bump_version.py` (`app/version.py`), fallback de templates em `app/templates/base.html`, `README.md` e `CHANGELOG.md`.
+
+### Corrigido
+- **Isolamento de Alertas e Visão do Aluno**: Garantido que alertas operacionais de diários pendentes e alunos aptos a exame nunca sejam expostos ao perfil `STUDENT` nem vazem entre dojos de terceiros para `SENSEI`/`INSTRUCTOR`.
+
+---
+
 ## [2.6.0] - 2026-12-03
 
 ### Adicionado

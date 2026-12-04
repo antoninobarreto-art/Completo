@@ -66,7 +66,7 @@ def _sniff_doc_ext(content: bytes):
     if content[:4] == b"PK\x03\x04":
         return ".docx"
     # DOC/XLS/PPT (Office legacy) sao OLE2: D0 CF 11 E0
-    if content[:4] == b"\xd0\xcf\11\xe0":
+    if content[:4] == b"\xd0\xcf\x11\xe0":
         return ".doc"
     return None
 

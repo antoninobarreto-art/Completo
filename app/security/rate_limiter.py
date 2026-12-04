@@ -41,3 +41,6 @@ class InMemoryRateLimiter:
 
 # Instância global para limitar tentativas de Login (ex: máx 5 tentativas por minuto por IP/E-mail)
 login_rate_limiter = InMemoryRateLimiter(max_requests=5, window_seconds=60)
+
+# Instância global para limitar solicitações/tentativas de redefinição de senha (5 por 5 min)
+password_reset_rate_limiter = InMemoryRateLimiter(max_requests=5, window_seconds=300)

@@ -6,10 +6,15 @@ __pycache__/
 .Python
 env/
 venv/
+.venv/
 ENV/
 
 # Database (NUNCA versionar o banco SQLite - contem dados pessoais/LGPD)
 *.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 
 # Segredos (JWT key etc.) - NUNCA versionar
 .env

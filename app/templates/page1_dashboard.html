@@ -855,7 +855,11 @@ function loadChartData() {
             if (myChart) {
                 myChart.destroy();
             }
-            
+
+            const rootStyles = getComputedStyle(document.documentElement);
+            const chartTextMain = (rootStyles.getPropertyValue('--text-main') || '').trim() || '#e2e8f0';
+            const chartTextMuted = (rootStyles.getPropertyValue('--text-muted') || '').trim() || '#94a3b8';
+
             myChart = new Chart(ctx, {
                 type: 'line',
                 data: {
@@ -868,7 +872,7 @@ function loadChartData() {
                     plugins: {
                         legend: {
                             display: true,
-                            labels: { color: 'var(--text-main)' }
+                            labels: { color: chartTextMain }
                         },
                         tooltip: {
                             backgroundColor: 'rgba(15, 23, 42, 0.9)',
@@ -890,7 +894,7 @@ function loadChartData() {
                                 color: 'rgba(255, 255, 255, 0.05)'
                             },
                             ticks: {
-                                color: 'var(--text-muted)'
+                                color: chartTextMuted
                             }
                         },
                         y1: {
@@ -910,7 +914,7 @@ function loadChartData() {
                                 display: false
                             },
                             ticks: {
-                                color: 'var(--text-muted)'
+                                color: chartTextMuted
                             }
                         }
                     }

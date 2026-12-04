@@ -1,4 +1,4 @@
-# RioAiki DOJOCHO (v2.7.1)
+# RioAiki DOJOCHO (v2.7.2)
 
 Sistema de Gerenciamento de Dojos, Praticantes, Frequência, Graduação, Eventos, Classificados e Financeiro do **Grupo RioAiki**.
 

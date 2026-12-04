@@ -5,6 +5,21 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.7.2] - 04/12/2026
+
+### Adicionado
+- **Testes de Regressão de Parsing HTML/JSON, CSP YouTube e Tema Claro (`tests/test_security_xss_csrf_csp.py`)**: Adicionados testes automatizados com `HTMLParser` + `json.loads()` validando todos os atributos `data-*-payload` e `data-attendee-ids` renderizados em `/management`, `/schedule`, `/classifieds` e `/financial`, além de verificação de `frame-src` YouTube no CSP e atualização de cores do Chart.js no tema claro.
+
+### Alterado / Refatorado
+- **Atualização de Versão**: Versão oficial atualizada de `v2.7.1` para `v2.7.2` via `scripts/bump_version.py` (`app/version.py`), fallback em `app/templates/base.html`, `README.md` e `CHANGELOG.md`.
+
+### Corrigido
+- **Escape HTML em Atributos `data-*` com JSON (`page2_management.html`, `page3_schedule.html`, `page4_classifieds.html`, `page6_financial.html`)**: Aplicado `| tojson | forceescape` em todos os 9 atributos HTML `data-*-payload` e `data-attendee-ids`, eliminando o truncamento em `"{"` e restaurando a abertura de todos os modais de detalhes e edição.
+- **CSP para Vídeos YouTube no Modal de Faixa (`app/main.py`)**: Adicionada diretiva `frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com;` na `Content-Security-Policy` para permitir a incorporação dos vídeos de programa de técnicas.
+- **Contraste da Legenda do Chart.js no Tema Claro (`app/templates/page1_dashboard.html`, `app/static/js/app.js`)**: Leitura dinâmica das variáveis CSS em `document.body` (`getChartThemeColors()`) e atualização imediata do gráfico via `window.updateChartThemeColors()` ao alternar entre tema escuro e claro.
+
+---
+
 ## [2.7.1] - 04/12/2026
 
 ### Adicionado

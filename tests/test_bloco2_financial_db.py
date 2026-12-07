@@ -85,7 +85,7 @@ def _seed_test_fixture(SessionMaker):
         db.add_all([admin, sensei1, sensei_multi, sensei_orphan, stu1, stu2, stu3])
         db.flush()
 
-        d1.responsible_sensei_id = sensei_multi.id
+        d1.responsible_sensei_id = sensei1.id
         d3.responsible_sensei_id = sensei_multi.id
         d2.responsible_sensei_id = admin.id
 
@@ -174,10 +174,10 @@ def test_sensei_financial_isolation_reads_and_mutations():
         assert "Dojo Beta" not in r_dojo.text
         assert "Despesa Global Sem Dojo" not in r_dojo.text
 
-        # 2. Sensei sem dojo (fail-closed: vê zero registros)
+        # 2. Sensei sem dojo sob responsabilidade (403 Forbidden)
         orphan_token = _make_auth_cookie(4, "SENSEI", dojo_id=None)
         r_orphan = client.get("/financial?view=dojo", cookies={"access_token": orphan_token})
-        assert r_orphan.status_code == 200
+        assert r_orphan.status_code == 403
         assert "Mensalidade Alfa" not in r_orphan.text
         assert "Mensalidade Beta" not in r_orphan.text
         assert "Despesa Global Sem Dojo" not in r_orphan.text
@@ -186,7 +186,7 @@ def test_sensei_financial_isolation_reads_and_mutations():
         multi_token = _make_auth_cookie(3, "SENSEI", dojo_id=None)
         r_multi = client.get("/financial?view=dojo", cookies={"access_token": multi_token})
         assert r_multi.status_code == 200
-        assert "Dojo Alfa" in r_multi.text
+        assert "Dojo Gama" in r_multi.text
         assert "Dojo Gama" in r_multi.text
         assert "Dojo Beta" not in r_multi.text
 

@@ -263,7 +263,7 @@ async def security_headers_middleware(request: Request, call_next):
         "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; "
         "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com; "
         "img-src 'self' data: blob: https:; "
-        "connect-src 'self'; "
+        "connect-src 'self' https://cdn.jsdelivr.net; "
         "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; "
         "frame-ancestors 'none'; "
         "object-src 'none'; "
@@ -374,6 +374,20 @@ async def auth_middleware(request: Request, call_next):
                 samesite="lax",
             )
         return response
+
+    if user.get("role") == "SENSEI":
+        from app.database import SessionLocal
+        from app.models import Dojo
+        db_check = SessionLocal()
+        try:
+            user["has_responsible_dojos"] = (
+                db_check.query(Dojo.id)
+                .filter(Dojo.responsible_sensei_id == int(user["sub"]))
+                .first()
+                is not None
+            )
+        finally:
+            db_check.close()
 
     request.state.user = user
     response = await call_next(request)

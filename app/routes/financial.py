@@ -31,6 +31,14 @@ def _parse_optional_int(value: str | None, allow_all: bool = False) -> int | Non
     return int(cleaned)
 
 
+def _get_financial_responsible_dojo_ids(db: Session, user_id: int) -> set[int]:
+    """Retorna os IDs dos dojôs em que o Sensei é responsável legal."""
+    return {
+        d.id
+        for d in db.query(Dojo.id).filter(Dojo.responsible_sensei_id == user_id).all()
+    }
+
+
 def can_sensei_access_transaction(tx: FinancialTransaction, allowed_dojo_ids: set, db: Session) -> bool:
     if not allowed_dojo_ids:
         return False
@@ -116,17 +124,17 @@ def financial_page(
     else:
         active_view = "students"
 
-    # Sensei visualiza APENAS os seus dojos (vínculo direto ou responsável)
+    # Sensei visualiza APENAS os dojos em que é responsável legal
     if user_role == "SENSEI":
-        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
-        if allowed_dojo_ids:
-            dojos = db.query(Dojo).filter(Dojo.id.in_(allowed_dojo_ids)).all()
-            students_query = db.query(User).filter(User.role == "STUDENT", User.is_active == True, User.dojo_id.in_(allowed_dojo_ids))
-            tx_query = db.query(FinancialTransaction).filter(FinancialTransaction.dojo_id.in_(allowed_dojo_ids))
-        else:
-            dojos = []
-            students_query = db.query(User).filter(User.id == -1)
-            tx_query = db.query(FinancialTransaction).filter(FinancialTransaction.id == -1)
+        allowed_dojo_ids = _get_financial_responsible_dojo_ids(db, user_id)
+        if not allowed_dojo_ids:
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso restrito a administradores ou Senseis responsáveis por um dojo."
+            )
+        dojos = db.query(Dojo).filter(Dojo.id.in_(allowed_dojo_ids)).all()
+        students_query = db.query(User).filter(User.role == "STUDENT", User.is_active == True, User.dojo_id.in_(allowed_dojo_ids))
+        tx_query = db.query(FinancialTransaction).filter(FinancialTransaction.dojo_id.in_(allowed_dojo_ids))
     else:
         dojos = db.query(Dojo).all()
         students_query = db.query(User).filter(User.role == "STUDENT", User.is_active == True)
@@ -313,7 +321,7 @@ async def create_transaction(
             d_id = target_student.dojo_id
 
     if current_user.get("role") == "SENSEI":
-        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        allowed_dojo_ids = _get_financial_responsible_dojo_ids(db, int(current_user.get("sub")))
         if not allowed_dojo_ids:
             return JSONResponse({"detail": "Permissão negada. Nenhum dojo associado ao seu perfil."}, status_code=403)
         if target_student is not None and target_student.dojo_id not in allowed_dojo_ids:
@@ -359,7 +367,7 @@ async def toggle_financial_status(
         return JSONResponse({"detail": "Lançamento não encontrado."}, status_code=404)
 
     if current_user.get("role") == "SENSEI":
-        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        allowed_dojo_ids = _get_financial_responsible_dojo_ids(db, int(current_user.get("sub")))
         if not can_sensei_access_transaction(tx, allowed_dojo_ids, db):
             return JSONResponse({"detail": "Permissão negada. Lançamento fora dos seus dojos."}, status_code=403)
 
@@ -390,7 +398,7 @@ async def delete_transaction(
         return JSONResponse({"detail": "Lançamento não encontrado."}, status_code=404)
 
     if current_user.get("role") == "SENSEI":
-        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        allowed_dojo_ids = _get_financial_responsible_dojo_ids(db, int(current_user.get("sub")))
         if not can_sensei_access_transaction(tx, allowed_dojo_ids, db):
             return JSONResponse({"detail": "Permissão negada. Lançamento fora dos seus dojos."}, status_code=403)
 
@@ -433,7 +441,7 @@ async def generate_monthly_fees(
         return JSONResponse({"detail": "Identificador de dojo inválido."}, status_code=400)
 
     if current_user.get("role") == "SENSEI":
-        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        allowed_dojo_ids = _get_financial_responsible_dojo_ids(db, int(current_user.get("sub")))
         if not allowed_dojo_ids:
             return JSONResponse({"detail": "Permissão negada. Nenhum dojo associado ao seu perfil."}, status_code=403)
         if parsed_dojo_id is not None:
@@ -526,7 +534,7 @@ async def update_transaction(
             new_dojo_id = target_stu.dojo_id
 
     if current_user.get("role") == "SENSEI":
-        allowed_dojo_ids = get_sensei_allowed_dojo_ids(current_user, db)
+        allowed_dojo_ids = _get_financial_responsible_dojo_ids(db, int(current_user.get("sub")))
         if not can_sensei_access_transaction(tx, allowed_dojo_ids, db):
             return JSONResponse({"detail": "Permissão negada. Lançamento fora dos seus dojos."}, status_code=403)
         if target_stu is not None and target_stu.dojo_id not in allowed_dojo_ids:

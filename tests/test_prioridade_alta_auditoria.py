@@ -225,7 +225,7 @@ def test_deploy_sh_and_gitignore_hardening():
     assert 'TARGET_ENV="${ENVIRONMENT:-production}"' in deploy_content
     assert "export ENVIRONMENT='$TARGET_ENV'" in deploy_content
     assert "curl -fsS" in deploy_content
-    assert "curl -fsSI" in deploy_content
+    assert "curl -fsSI" not in deploy_content
 
     gitignore_content = (ROOT_DIR / ".gitignore").read_text(encoding="utf-8")
     for pattern in ("*.db-wal", "*.db-shm", ".venv/"):

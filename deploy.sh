@@ -112,7 +112,8 @@ if [ "$READY" -ne 1 ]; then
 fi
 
 echo "      Verificação HTTP:"
-curl -fsSI "http://${APP_HOST}:${APP_PORT}/api/version"
+curl -fsS "http://${APP_HOST}:${APP_PORT}/api/version"
+echo ""
 echo "============================================================"
 echo " Deploy concluído com sucesso! Sessão tmux: ${TMUX_SESSION}"
 echo "============================================================"

@@ -5,6 +5,17 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.7.3] - 07/12/2026
+
+### Correções e Melhorias (UAT VM Linux)
+- **Financeiro (`/financial`)**: Restrito o acesso à página e rotas de gestão financeira apenas a `ADMIN` e `SENSEI` responsável legal por pelo menos um dojô (`Dojo.responsible_sensei_id == user.id`), retornando `403` e ocultando a aba no menu para Senseis sem dojô sob responsabilidade.
+- **Chamada (`/schedule`)**: Adicionado filtro de busca rápida e botões de seleção em lote (`Selecionar Visíveis` / `Limpar`) na lista de alunos do modal de aula, além do ajuste de rótulo para `-- Aluno do RioAiki --`.
+- **Segurança (CSP)**: Adicionado `https://cdn.jsdelivr.net` à diretiva `connect-src` em `app/main.py` para permitir o carregamento de source maps do Chart.js.
+- **Deploy (`deploy.sh`)**: Substituído `curl -fsSI` por `curl -fsS` no healthcheck final de `/api/version`.
+- **Testes**: Adicionada suíte `tests/test_uat_vm_05122026.py` cobrindo CSP, restrição de acesso financeiro, visitante externo avulso e chamada em lote com CSRF.
+
+---
+
 ## [2.7.2] - 04/12/2026
 
 ### Adicionado

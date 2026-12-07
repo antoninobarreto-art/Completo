@@ -309,7 +309,7 @@
                         <i class="fa-solid fa-list"></i> Selecionar Aluno do Grupo RioAiki (Dropdown):
                     </label>
                     <select name="single_class_guest_student_id" class="form-select">
-                        <option value="">-- Escolha um Aluno Cadastrado no Grupo --</option>
+                        <option value="">-- Aluno do RioAiki --</option>
                         {% for student in students %}
                             <option value="{{ student.id }}">{{ student.name }} ({{ student.belt_rank }}) - {{ student.dojo.name if student.dojo else 'Sem Dojo' }}</option>
                         {% endfor %}
@@ -335,6 +335,17 @@
                     <i class="fa-solid fa-user-tag"></i> Visitantes Externos Presentes nesta Aula:
                 </div>
                 <div id="modal-external-guests-list" style="display: flex; flex-direction: column; gap: 0.35rem;"></div>
+            </div>
+
+            <!-- FILTRO RÁPIDO E SELEÇÃO EM LOTE -->
+            <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap;">
+                <input type="text" id="student-checklist-search" class="form-input" placeholder="Buscar aluno por nome ou faixa..." style="flex: 1; min-width: 180px; padding: 0.4rem 0.65rem; font-size: 0.85rem;" oninput="filterStudentChecklist(this.value)">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="selectVisibleStudents(true)" style="white-space: nowrap;">
+                    <i class="fa-solid fa-check-double"></i> Selecionar Visíveis
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="selectVisibleStudents(false)" style="white-space: nowrap;">
+                    <i class="fa-solid fa-xmark"></i> Limpar
+                </button>
             </div>
 
             <!-- CAIXA DE CHECKLIST COM CORES APRIMORADAS -->
@@ -824,6 +835,30 @@ function _renderExternalGuests(externalGuests) {
     });
 
     box.style.display = 'block';
+}
+
+function filterStudentChecklist(query) {
+    const q = (query || '').trim().toLowerCase();
+    const items = document.querySelectorAll('#students-checklist-box .student-check-item');
+    items.forEach(item => {
+        if (item.dataset.dojoHidden === '1') {
+            item.style.display = 'none';
+            return;
+        }
+        const text = (item.textContent || '').toLowerCase();
+        item.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
+    });
+}
+
+function selectVisibleStudents(checked) {
+    const items = document.querySelectorAll('#students-checklist-box .student-check-item');
+    items.forEach(item => {
+        if (item.style.display !== 'none') {
+            const cb = item.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = checked;
+        }
+    });
+    _updateAttendanceSummary();
 }
 
 function _updateAttendanceSummary() {

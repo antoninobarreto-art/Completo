@@ -63,7 +63,7 @@
                         <span>Grade & Aulas</span>
                     </a>
                 </li>
-                {% if current_user.role in ['ADMIN', 'SENSEI'] %}
+                {% if current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and current_user.get('has_responsible_dojos')) %}
                 <li>
                     <a href="/financial" class="nav-link {% if active_page == 'financial' %}active{% endif %}">
                         <i class="fa-solid fa-wallet"></i>
@@ -163,7 +163,7 @@
             <i class="fa-solid fa-calendar-days"></i>
             <span>Aulas</span>
         </a>
-        {% if current_user.role in ['ADMIN', 'SENSEI'] %}
+        {% if current_user.role == 'ADMIN' or (current_user.role == 'SENSEI' and current_user.get('has_responsible_dojos')) %}
         <a href="/financial" class="mobile-nav-item {% if active_page == 'financial' %}active{% endif %}">
             <i class="fa-solid fa-wallet"></i>
             <span>Financeiro</span>

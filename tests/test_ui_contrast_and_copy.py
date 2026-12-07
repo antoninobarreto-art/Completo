@@ -52,6 +52,7 @@ def ui_env(tmp_path):
         )
         db.add_all([sensei, stu])
         db.flush()
+        dojo.responsible_sensei_id = sensei.id
 
         db.add(Classified(
             id=1, author_id=2, title="Faixa Preta", category="Acessórios",

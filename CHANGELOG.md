@@ -5,6 +5,15 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.7.5] - 07/12/2026
+
+### Adicionado / Corrigido
+- **Gestão (`/management`)**: Preservada a aba de origem (`senseis`, `students` ou `dojos`) ao excluir usuários, com suporte a `return_tab`/`tab`/`view` no backend (`app/routes/management.py`) e leitura automática do parâmetro na carga da página (`app/templates/page2_management.html`).
+- **Scripts Operacionais**: Adicionado script idempotente `scripts/import_official_schedules.py` para importação da grade oficial semanal de horários regulares e `scripts/cleanup_test_dojos.py` para limpeza segura de dojôs residuais de teste.
+- **Testes**: Adicionado `test_delete_sensei_preserves_senseis_tab_redirect` em `tests/test_management_sensei_flow.py`.
+
+---
+
 ## [2.7.4] - 07/12/2026
 
 ### Melhorado / Corrigido

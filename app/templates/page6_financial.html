@@ -285,10 +285,9 @@
     <div class="filter-group">
         <span class="filter-label"><i class="fa-solid fa-file-invoice-dollar"></i> Situação:</span>
         <select class="form-select" onchange="applyUrlFilter('status', this.value)">
-            <option value="ALL" {% if status_filter == 'ALL' %}selected{% endif %}>Todas as Situações</option>
+            <option value="" {% if not status_filter or status_filter == 'ALL' %}selected{% endif %}>Todas as Situações</option>
             <option value="PAID" {% if status_filter == 'PAID' %}selected{% endif %}>Em Dia (Adimplente)</option>
-            <option value="PENDING" {% if status_filter == 'PENDING' %}selected{% endif %}>Pendente</option>
-            <option value="OVERDUE" {% if status_filter == 'OVERDUE' %}selected{% endif %}>Atrasado (Inadimplente)</option>
+            <option value="PENDING" {% if status_filter in ['PENDING', 'OVERDUE'] %}selected{% endif %}>Atrasado (Inadimplente)</option>
         </select>
     </div>
     <div class="filter-group">
@@ -354,13 +353,9 @@
                             <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4);">
                                 <i class="fa-solid fa-check-circle"></i> EM DIA (ADIMPLENTE)
                             </span>
-                        {% elif item.financial_status == 'OVERDUE' %}
-                            <span class="badge" style="background: rgba(244, 63, 94, 0.15); color: #f43f5e; border: 1px solid rgba(244, 63, 94, 0.4);">
-                                <i class="fa-solid fa-circle-exclamation"></i> ATRASADO
-                            </span>
                         {% else %}
-                            <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.4);">
-                                <i class="fa-regular fa-clock"></i> PENDENTE
+                            <span class="badge" style="background: rgba(244, 63, 94, 0.15); color: #f43f5e; border: 1px solid rgba(244, 63, 94, 0.4);">
+                                <i class="fa-solid fa-triangle-exclamation"></i> INADIMPLENTE
                             </span>
                         {% endif %}
                     </td>

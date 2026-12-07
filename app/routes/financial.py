@@ -153,7 +153,10 @@ def financial_page(
     student_txs = [t for t in all_txs if t.user_id is not None or t.category == "Mensalidade"]
     
     if status_filter and status_filter != "ALL":
-        student_txs = [t for t in student_txs if t.status == status_filter]
+        if status_filter in ["PENDING", "OVERDUE"]:
+            student_txs = [t for t in student_txs if t.status in ["PENDING", "OVERDUE"]]
+        else:
+            student_txs = [t for t in student_txs if t.status == status_filter]
     if parsed_dojo_filter is not None:
         student_txs = [t for t in student_txs if t.dojo_id == parsed_dojo_filter]
     if category_filter and category_filter != "ALL":
@@ -201,7 +204,10 @@ def financial_page(
         })
 
     if status_filter and status_filter != "ALL":
-        student_summaries = [s for s in student_summaries if s["financial_status"] == status_filter]
+        if status_filter in ["PENDING", "OVERDUE"]:
+            student_summaries = [s for s in student_summaries if s["financial_status"] in ["PENDING", "OVERDUE"]]
+        else:
+            student_summaries = [s for s in student_summaries if s["financial_status"] == status_filter]
 
     # -------------------------------------------------------------
     # 2. DADOS DA VISÃO DOJO (Gestão Financeira & Custos do Dojo)

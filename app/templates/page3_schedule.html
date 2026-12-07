@@ -306,14 +306,17 @@
 
                 <div class="form-group" style="margin-bottom: 0.75rem;">
                     <label class="form-label" style="font-size: 0.8rem; color: var(--text-muted);">
-                        <i class="fa-solid fa-list"></i> Selecionar Aluno do Grupo RioAiki (Dropdown):
+                        <i class="fa-solid fa-list"></i> Selecionar Alunos do Grupo RioAiki:
                     </label>
-                    <select name="single_class_guest_student_id" class="form-select">
-                        <option value="">-- Aluno do RioAiki --</option>
+                    <input type="text" id="single-class-guest-search" class="form-input" placeholder="Filtrar aluno do RioAiki por nome ou dojô..." style="margin-bottom: 0.45rem;" oninput="filterSingleClassGuestOptions(this.value)">
+                    <select name="single_class_guest_student_ids" id="single-class-guest-select" class="form-select" multiple size="8" style="min-height: 170px;">
                         {% for student in students %}
                             <option value="{{ student.id }}">{{ student.name }} ({{ student.belt_rank }}) - {{ student.dojo.name if student.dojo else 'Sem Dojo' }}</option>
                         {% endfor %}
                     </select>
+                    <small style="font-size: 0.75rem; color: var(--text-dim); display: block; margin-top: 0.35rem;">
+                        <i class="fa-solid fa-keyboard"></i> Segure Ctrl (ou Cmd) para selecionar vários alunos do RioAiki de uma só vez
+                    </small>
                 </div>
 
                 <div class="form-group" style="margin-bottom: 0.3rem;">
@@ -335,17 +338,6 @@
                     <i class="fa-solid fa-user-tag"></i> Visitantes Externos Presentes nesta Aula:
                 </div>
                 <div id="modal-external-guests-list" style="display: flex; flex-direction: column; gap: 0.35rem;"></div>
-            </div>
-
-            <!-- FILTRO RÁPIDO E SELEÇÃO EM LOTE -->
-            <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap;">
-                <input type="text" id="student-checklist-search" class="form-input" placeholder="Buscar aluno por nome ou faixa..." style="flex: 1; min-width: 180px; padding: 0.4rem 0.65rem; font-size: 0.85rem;" oninput="filterStudentChecklist(this.value)">
-                <button type="button" class="btn btn-secondary btn-sm" onclick="selectVisibleStudents(true)" style="white-space: nowrap;">
-                    <i class="fa-solid fa-check-double"></i> Selecionar Visíveis
-                </button>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="selectVisibleStudents(false)" style="white-space: nowrap;">
-                    <i class="fa-solid fa-xmark"></i> Limpar
-                </button>
             </div>
 
             <!-- CAIXA DE CHECKLIST COM CORES APRIMORADAS -->
@@ -837,28 +829,16 @@ function _renderExternalGuests(externalGuests) {
     box.style.display = 'block';
 }
 
-function filterStudentChecklist(query) {
+function filterSingleClassGuestOptions(query) {
     const q = (query || '').trim().toLowerCase();
-    const items = document.querySelectorAll('#students-checklist-box .student-check-item');
-    items.forEach(item => {
-        if (item.dataset.dojoHidden === '1') {
-            item.style.display = 'none';
-            return;
-        }
-        const text = (item.textContent || '').toLowerCase();
-        item.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
+    const selectEl = document.getElementById('single-class-guest-select');
+    if (!selectEl) return;
+    Array.from(selectEl.options).forEach(opt => {
+        const text = (opt.textContent || '').toLowerCase();
+        const matches = !q || text.includes(q);
+        opt.hidden = !matches;
+        opt.style.display = matches ? '' : 'none';
     });
-}
-
-function selectVisibleStudents(checked) {
-    const items = document.querySelectorAll('#students-checklist-box .student-check-item');
-    items.forEach(item => {
-        if (item.style.display !== 'none') {
-            const cb = item.querySelector('input[type="checkbox"]');
-            if (cb) cb.checked = checked;
-        }
-    });
-    _updateAttendanceSummary();
 }
 
 function _updateAttendanceSummary() {
@@ -1027,8 +1007,16 @@ function openSessionModal(scheduleId, title, dojoName, dojoId, attendedUserIds =
 
     const guestNameInput = document.getElementById('single-guest-name-input');
     if (guestNameInput) guestNameInput.value = '';
-    const guestSelect = document.querySelector('#single-class-guest-panel select[name="single_class_guest_student_id"]');
-    if (guestSelect) guestSelect.value = '';
+    const guestSearchInput = document.getElementById('single-class-guest-search');
+    if (guestSearchInput) guestSearchInput.value = '';
+    const guestSelect = document.getElementById('single-class-guest-select');
+    if (guestSelect) {
+        Array.from(guestSelect.options).forEach(opt => {
+            opt.selected = false;
+            opt.hidden = false;
+            opt.style.display = '';
+        });
+    }
     const guestPanel = document.getElementById('single-class-guest-panel');
     if (guestPanel) guestPanel.style.display = 'none';
 

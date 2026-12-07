@@ -5,6 +5,15 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.7.4] - 07/12/2026
+
+### Melhorado / Corrigido
+- **Chamada (`/schedule`)**: Removida a barra de busca e os botões em lote da lista principal de alunos do dojô (`Selecione os Alunos Presentes:`). Movida a busca rápida e adicionada a seleção múltipla (`<select multiple size="8">`) dentro do painel **"Adicionar Aluno Somente Nesta Aula"**, com suporte no backend (`single_class_guest_student_ids`) para inclusão de vários alunos convidados do RioAiki em lote.
+- **Financeiro (`/financial`)**: Unificado o filtro `Situação:` para apenas 3 opções (`Todas as Situações`, `Em Dia (Adimplente)` e `Atrasado (Inadimplente)`), alinhado o backend (`status_filter=PENDING`) para retornar todos os alunos inadimplentes (`PENDING` e `OVERDUE`) e atualizado o badge da tabela de `PENDENTE` para **`INADIMPLENTE`**.
+- **Testes**: Adicionada suíte `tests/test_ux_schedule_financial_v274.py` cobrindo seleção múltipla de convidados do RioAiki em `/schedule` e filtro/badge `INADIMPLENTE` em `/financial?view=students`.
+
+---
+
 ## [2.7.3] - 07/12/2026
 
 ### Correções e Melhorias (UAT VM Linux)

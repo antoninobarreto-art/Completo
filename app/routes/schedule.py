@@ -511,6 +511,7 @@ async def create_session_attendance(
     status: str = Form("REALIZADO"),
     student_ids: List[int] = Form([]),
     single_class_guest_student_id: str = Form(None),
+    single_class_guest_student_ids: List[str] = Form([]),
     single_class_guest_name: str = Form(None),
     external_guests_submitted: str = Form(None),
     keep_external_guest_ids: List[int] = Form([]),
@@ -570,15 +571,18 @@ async def create_session_attendance(
                 f.write(content)
             new_doc_url = f"/static/uploads/sessions/{unique_filename}"
 
-    parsed_guest_student_id = (
-        int(single_class_guest_student_id.strip())
-        if single_class_guest_student_id and str(single_class_guest_student_id).strip().isdigit()
-        else None
-    )
+    parsed_guest_student_ids = []
+    if single_class_guest_student_id and str(single_class_guest_student_id).strip().isdigit():
+        parsed_guest_student_ids.append(int(single_class_guest_student_id.strip()))
+    for raw_gid in single_class_guest_student_ids:
+        if raw_gid and str(raw_gid).strip().isdigit():
+            parsed_guest_student_ids.append(int(str(raw_gid).strip()))
 
     target_student_ids = list(dict.fromkeys(student_ids)) if target_status == "REALIZADO" else []
-    if target_status == "REALIZADO" and parsed_guest_student_id and parsed_guest_student_id not in target_student_ids:
-        target_student_ids.append(parsed_guest_student_id)
+    if target_status == "REALIZADO":
+        for gid in parsed_guest_student_ids:
+            if gid not in target_student_ids:
+                target_student_ids.append(gid)
 
     clean_notes = notes.strip() if notes and notes.strip() else None
 
@@ -666,7 +670,7 @@ async def create_session_attendance(
             continue
         st = db.query(User).filter(User.id == st_id).first()
         if st:
-            is_guest = (st.dojo_id != schedule.dojo_id) or (st_id == parsed_guest_student_id)
+            is_guest = (st.dojo_id != schedule.dojo_id) or (st_id in parsed_guest_student_ids)
             att = Attendance(
                 session_id=session.id,
                 user_id=st.id,

@@ -392,7 +392,8 @@ async def toggle_financial_status(
 async def delete_transaction(
     id: int,
     request: Request,
-    redirect_view: str = "students",
+    redirect_view: str = Form(None),
+    view: str = None,
     db: Session = Depends(get_db)
 ):
     current_user = getattr(request.state, "user", None)
@@ -410,7 +411,8 @@ async def delete_transaction(
 
     db.delete(tx)
     db.commit()
-    return RedirectResponse(url=f"/financial?view={redirect_view}", status_code=303)
+    target_view = (redirect_view or view or "students").strip() or "students"
+    return RedirectResponse(url=f"/financial?view={target_view}", status_code=303)
 
 
 @router.post("/api/financial/generate-monthly-fees")

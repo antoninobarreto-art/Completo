@@ -217,3 +217,109 @@ def test_financial_inadimplente_filter_and_badge():
         assert ">Pendente</option>" not in status_select
     finally:
         db.close()
+
+
+def test_financial_delete_modal_and_actions_label(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.database import Base, get_db
+    from app.security.auth import create_access_token
+
+    db_file = tmp_path / "fin_delete.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    TestSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+    def override_get_db():
+        s = TestSession()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    client = TestClient(app)
+
+    db = TestSession()
+    try:
+        admin = User(
+            name="Admin Fin Delete",
+            email="admin_fin_del@rioaiki.local",
+            password_hash=get_password_hash("Admin123!"),
+            role="ADMIN",
+            is_active=True,
+        )
+        dojo = Dojo(name="Dojo Fin Del", address="Rua Teste")
+        db.add_all([admin, dojo])
+        db.commit()
+        db.refresh(admin)
+        db.refresh(dojo)
+
+        student = User(
+            name="Aluno Fin Del",
+            email="aluno_fin_del@rioaiki.local",
+            password_hash=get_password_hash("Pass123!"),
+            role="STUDENT",
+            dojo_id=dojo.id,
+            is_active=True,
+        )
+        db.add(student)
+        db.commit()
+        db.refresh(student)
+
+        tx_student = FinancialTransaction(
+            user_id=student.id,
+            dojo_id=dojo.id,
+            type="RECEITA",
+            category="Mensalidade",
+            description="Mensalidade Teste Delete",
+            amount=120.0,
+            status="PENDING",
+            due_date="2026-12-10",
+        )
+        tx_dojo = FinancialTransaction(
+            dojo_id=dojo.id,
+            type="DESPESA",
+            category="Aluguel",
+            description="Aluguel Teste Delete",
+            amount=500.0,
+            status="PENDING",
+            due_date="2026-12-10",
+        )
+        db.add_all([tx_student, tx_dojo])
+        db.commit()
+        db.refresh(tx_student)
+        db.refresh(tx_dojo)
+
+        token = create_access_token(
+            data={"sub": str(admin.id), "email": admin.email, "role": "ADMIN", "name": admin.name}
+        )
+        client.cookies.set("access_token", token)
+
+        page = client.get("/financial?view=students")
+        assert page.status_code == 200
+        assert "Ações CRUD" not in page.text
+        assert "if (modal.id === 'dojocho-confirm-modal') return;" in page.text
+        assert "modal.style.display = 'flex';" in page.text
+
+        r_del_student = client.post(
+            f"/api/financial/{tx_student.id}/delete",
+            data={"redirect_view": "students"},
+            follow_redirects=False,
+        )
+        assert r_del_student.status_code == 303
+        assert r_del_student.headers["location"] == "/financial?view=students"
+        assert db.query(FinancialTransaction).filter(FinancialTransaction.id == tx_student.id).first() is None
+
+        r_del_dojo = client.post(
+            f"/api/financial/{tx_dojo.id}/delete",
+            data={"redirect_view": "dojo"},
+            follow_redirects=False,
+        )
+        assert r_del_dojo.status_code == 303
+        assert r_del_dojo.headers["location"] == "/financial?view=dojo"
+        assert db.query(FinancialTransaction).filter(FinancialTransaction.id == tx_dojo.id).first() is None
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+        engine.dispose()

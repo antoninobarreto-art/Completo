@@ -231,7 +231,10 @@
 
         function closeDialog(result) {
             const modal = document.getElementById('dojocho-confirm-modal');
-            if (modal) modal.classList.remove('active');
+            if (modal) {
+                modal.classList.remove('active');
+                modal.style.display = '';
+            }
             const resolver = activeResolve;
             activeResolve = null;
             if (resolver) resolver(result);
@@ -264,6 +267,7 @@
             const btnClass = variant === 'primary' ? 'btn btn-primary' : (variant === 'emerald' ? 'btn btn-emerald' : 'btn btn-rose');
             okBtn.className = btnClass;
 
+            modal.style.display = 'flex';
             modal.classList.add('active');
             return new Promise(resolve => {
                 activeResolve = resolve;

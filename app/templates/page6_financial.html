@@ -464,7 +464,7 @@
                         <th style="padding: 1rem 1.2rem;">Vencimento / Pago</th>
                         <th style="padding: 1rem 1.2rem;">Forma Pgto</th>
                         <th style="padding: 1rem 1.2rem;">Situação Financeira</th>
-                        <th style="padding: 1rem 1.2rem; text-align: right;">Ações CRUD</th>
+                        <th style="padding: 1rem 1.2rem; text-align: right;">Ações</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -1331,8 +1331,9 @@ document.addEventListener('DOMContentLoaded', () => {
         batchMonthInput.value = `${mm}/${yyyy}`;
     }
 
-    // Garante que todos os modais iniciem estritamente fechados
+    // Garante que todos os modais locais iniciem estritamente fechados (sem bloquear o modal global de confirmação)
     document.querySelectorAll('.modal-backdrop').forEach(modal => {
+        if (modal.id === 'dojocho-confirm-modal') return;
         modal.style.display = 'none';
         modal.classList.remove('active');
 

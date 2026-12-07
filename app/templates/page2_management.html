@@ -1670,14 +1670,23 @@ function confirmDeleteDojoFromModal() {
 }
 
 // Confirm and Execute Delete User / Sensei
+function getActiveManagementTabParam() {
+    const activeBtn = document.querySelector('.subnav-tab.active');
+    if (activeBtn && activeBtn.id === 'tab-btn-senseis') return 'senseis';
+    if (activeBtn && activeBtn.id === 'tab-btn-alunos') return 'students';
+    return 'dojos';
+}
+
 async function confirmDeleteUser(userId, userName) {
     const ok = await dojochoConfirm(`Tem certeza que deseja excluir permanentemente o cadastro de "${userName}"?\n\nEsta ação removerá o usuário e não poderá ser desfeita.`);
     if (!ok) {
         return;
     }
 
+    const activeTab = getActiveManagementTabParam();
+
     try {
-        const response = await fetch(`/api/users/${userId}/delete`, {
+        const response = await fetch(`/api/users/${userId}/delete?tab=${encodeURIComponent(activeTab)}`, {
             method: 'POST',
             headers: {
                 'X-Requested-With': 'XMLHttpRequest',
@@ -1698,7 +1707,7 @@ async function confirmDeleteUser(userId, userName) {
                 userElement.style.opacity = '0';
                 setTimeout(() => userElement.remove(), 300);
             } else {
-                window.location.reload();
+                window.location.href = result.redirect_url || `/management?tab=${encodeURIComponent(activeTab)}`;
             }
         } else {
             dojochoAlert(result.error || result.message || 'Erro ao excluir o cadastro.');
@@ -1708,6 +1717,18 @@ async function confirmDeleteUser(userId, userName) {
         dojochoAlert('Ocorreu um erro ao processar a exclusão.');
     }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = (params.get('tab') || params.get('view') || '').trim().toLowerCase();
+    if (requestedTab === 'senseis') {
+        switchManagementTab('senseis');
+    } else if (requestedTab === 'students' || requestedTab === 'alunos') {
+        switchManagementTab('alunos');
+    } else if (requestedTab === 'dojos') {
+        switchManagementTab('dojos');
+    }
+});
 
 function confirmDeleteUserFromModal() {
     const userId = document.getElementById('edit-user-id').value;

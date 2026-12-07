@@ -101,7 +101,7 @@ def _build_management_redirect_url(tab: str | None = None, dojo_id: str | int | 
 
 
 @router.get("/management")
-def management_page(request: Request, tab: str = None, dojo_id: str = None, status: str = None, db: Session = Depends(get_db)):
+def management_page(request: Request, tab: str = None, view: str = None, dojo_id: str = None, status: str = None, db: Session = Depends(get_db)):
     current_user = getattr(request.state, "user", None)
     if not current_user or current_user.get("role") not in ["ADMIN", "SENSEI", "INSTRUCTOR"]:
         return RedirectResponse(url="/", status_code=303)
@@ -214,7 +214,7 @@ def management_page(request: Request, tab: str = None, dojo_id: str = None, stat
             return bool(target.dojo_id and (target.dojo_id == own_dojo_id or target.dojo_id in managed_ids))
 
     # Aba inicial e filtro de dojo de origem padrao
-    clean_tab = (tab or "").strip().lower()
+    clean_tab = (tab or view or "").strip().lower()
     if clean_tab in ("students", "alunos"):
         initial_tab = "alunos"
     elif clean_tab == "senseis":
@@ -916,7 +916,14 @@ async def update_user(
     )
 
 @router.post("/api/users/{user_id}/delete")
-def delete_user(user_id: int, request: Request, tab: str = None, dojo_id: str = None, db: Session = Depends(get_db)):
+def delete_user(
+    user_id: int,
+    request: Request,
+    tab: str = None,
+    return_tab: str = Form(None),
+    dojo_id: str = None,
+    db: Session = Depends(get_db),
+):
     current_user = getattr(request.state, "user", None)
     if not current_user:
         return JSONResponse({"error": "Sessão expirada ou não autenticado."}, status_code=401)
@@ -976,12 +983,15 @@ def delete_user(user_id: int, request: Request, tab: str = None, dojo_id: str = 
             status_code=400,
         )
 
+    default_tab = "students" if target_role == "STUDENT" else "senseis"
+    resolved_tab = return_tab or tab
+    redirect_url = _build_management_redirect_url(resolved_tab, dojo_id, default_tab=default_tab)
+
     accept_header = request.headers.get("accept", "")
     if "application/json" in accept_header or request.headers.get("x-requested-with") == "XMLHttpRequest":
-        return JSONResponse({"status": "success", "message": "Usuário excluído com sucesso!"})
+        return JSONResponse({"status": "success", "message": "Usuário excluído com sucesso!", "redirect_url": redirect_url})
 
-    default_tab = "students" if target_role == "STUDENT" else "senseis"
-    return RedirectResponse(url=_build_management_redirect_url(tab, dojo_id, default_tab=default_tab), status_code=303)
+    return RedirectResponse(url=redirect_url, status_code=303)
 
 NEXT_BELT_RANK_MAP = {
     "mukyu": "5º Kyu (Amarela)",

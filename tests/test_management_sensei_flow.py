@@ -297,3 +297,62 @@ def test_management_default_status_filter_is_active(sensei_mgmt_env):
     assert r_inact.status_code == 200
     assert '<option value="inactive" selected>Alunos Inativos</option>' in r_inact.text
 
+
+def test_delete_sensei_preserves_senseis_tab_redirect(sensei_mgmt_env):
+    client, SessionMaker = sensei_mgmt_env
+
+    db = SessionMaker()
+    try:
+        admin_user = User(
+            name="Admin Teste",
+            email="admin.teste@dojocho.local",
+            role="ADMIN",
+            is_sensei=True,
+            belt_rank="4º Dan",
+            is_active=True,
+            password_hash=_PW_HASH,
+        )
+        sensei_extra = User(
+            name="Sensei Extra",
+            email="sensei.extra@dojocho.local",
+            role="SENSEI",
+            is_sensei=True,
+            dojo_id=2,
+            belt_rank="2º Dan",
+            is_active=True,
+            password_hash=_PW_HASH,
+        )
+        db.add_all([admin_user, sensei_extra])
+        db.commit()
+        db.refresh(admin_user)
+        db.refresh(sensei_extra)
+        admin_user_id = admin_user.id
+        sensei_id = sensei_extra.id
+    finally:
+        db.close()
+
+    token = create_access_token(
+        data={
+            "sub": str(admin_user_id),
+            "email": "admin.teste@dojocho.local",
+            "role": "ADMIN",
+            "name": "Admin Teste",
+        }
+    )
+    client.cookies.set("access_token", token)
+
+    # Exclusão via form/redirect sem tab explícito deve usar fallback senseis pelo role
+    r_del = client.post(
+        f"/api/users/{sensei_id}/delete",
+        data={"return_tab": "senseis"},
+        follow_redirects=False,
+    )
+    assert r_del.status_code == 303
+    assert r_del.headers["location"] == "/management?tab=senseis"
+
+    # Carregamento com ?tab=senseis ou ?view=senseis ativa a aba Senseis & Instrutores
+    r_page = client.get("/management?tab=senseis")
+    assert r_page.status_code == 200
+    assert re.search(r'class="subnav-tab\s+active"\s+id="tab-btn-senseis"', r_page.text)
+
+

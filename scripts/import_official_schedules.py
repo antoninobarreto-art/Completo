@@ -25,8 +25,18 @@ DOJO_ALIASES: dict[str, list[str]] = {
     "hikari dojo": ["hikari dojo", "hikari"],
     "hontai dojo": ["hontai dojo", "hontai"],
     "kurama dera dojo": ["kurama dera dojo", "kurama dera"],
-    "daiki dojo meier": ["daiki dojo meier", "daiki meier"],
-    "daiki dojo teresopolis": ["daiki dojo teresopolis", "daiki teresopolis"],
+    "daiki dojo meier": [
+        "daiki dojo meier",
+        "daiki meier",
+        "daiki - meier",
+        "daiki dojo",
+    ],
+    "daiki dojo teresopolis": [
+        "daiki dojo teresopolis",
+        "daiki teresopolis",
+        "daiki - teresopolis",
+        "daiki dojo",
+    ],
     "dojo ilha": ["dojo ilha", "ilha"],
     "danketsu dojo": ["danketsu dojo", "danketsu"],
 }
@@ -62,7 +72,10 @@ SENSEI_ALIASES: dict[str, list[str]] = {
         "marcelo britto",
     ],
     "aladar molnar": ["aladar molnar"],
-    "marcos alvaredo": ["marcos alvaredo"],
+    "marcos alvaredo": [
+        "marcos antonio de almeida alvaredo",
+        "marcos alvaredo",
+    ],
 }
 
 OFFICIAL_SCHEDULES: list[dict[str, str]] = [
@@ -133,6 +146,19 @@ def resolve_entity(
         for entity_id, norm_cand in norm_candidates:
             if term in norm_cand or norm_cand in term:
                 return entity_id
+
+    # 3. Fallback por correspondência de todos os tokens (ex.: "marcos alvaredo" -> "marcos antonio de almeida alvaredo")
+    for term in search_terms:
+        term_tokens = set(term.split())
+        if len(term_tokens) < 2:
+            continue
+        token_matches = [
+            entity_id
+            for entity_id, norm_cand in norm_candidates
+            if term_tokens.issubset(set(norm_cand.split()))
+        ]
+        if len(token_matches) == 1:
+            return token_matches[0]
 
     return None
 
